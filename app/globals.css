@@ -979,6 +979,22 @@ img {
   margin: 0;
   overflow-wrap: anywhere;
 }
+.sys-link {
+  font-weight: 600;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.sys-link svg {
+  display: inline-block;
+  width: 0.72em;
+  height: 0.72em;
+  margin-left: 2px;
+  vertical-align: baseline;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  stroke-linecap: round;
+}
 .msg-sources {
   margin-top: 10px;
   padding-top: 8px;

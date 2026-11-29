@@ -2,6 +2,7 @@
 
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { DISCLAIMER } from "@/lib/constants";
+import { linkSegments } from "@/lib/systems";
 import { ASK_EVENT } from "./ask";
 
 interface Source {
@@ -52,30 +53,29 @@ function isPdf(url: string) {
   return /\.pdf(#|$)/i.test(url);
 }
 
-/** Emails and phone numbers in an answer become links the visitor can tap. */
+/** Emails, phone numbers and named systems (CalWATRS, SMARTS, FAAST...) in an answer become links. */
 function Linkify({ text }: { text: string }) {
-  const re = /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})|((?:1-?)?\(?\d{3}\)?[\s.-]?-?\d{3}-\d{4})/gi;
-  const out: React.ReactNode[] = [];
-  let last = 0;
-  for (const m of text.matchAll(re)) {
-    const i = m.index ?? 0;
-    if (i > last) out.push(text.slice(last, i));
-    const v = m[0].replace(/[.,;:]+$/, "");
-    out.push(
-      m[1] ? (
-        <a key={i} href={`mailto:${v}`}>
-          {v}
-        </a>
-      ) : (
-        <a key={i} href={`tel:${v.replace(/[^0-9]/g, "")}`}>
-          {v}
-        </a>
-      ),
-    );
-    last = i + v.length;
-  }
-  if (last < text.length) out.push(text.slice(last));
-  return <>{out}</>;
+  return (
+    <>
+      {linkSegments(text).map((seg, i) =>
+        !seg.href ? (
+          <Fragment key={i}>{seg.text}</Fragment>
+        ) : seg.kind === "system" ? (
+          <a key={i} className="sys-link" href={seg.href} target="_blank" rel="noopener noreferrer">
+            {seg.text}
+            <svg viewBox="0 0 12 12" aria-hidden="true">
+              <path d="M4.5 2.5h5v5M9.5 2.5 3 9" />
+            </svg>
+            <span className="sr-only"> (opens in a new tab)</span>
+          </a>
+        ) : (
+          <a key={i} href={seg.href}>
+            {seg.text}
+          </a>
+        ),
+      )}
+    </>
+  );
 }
 
 /** The answer, with its closing "Next step:" sentence set apart so the visitor sees what to do. */

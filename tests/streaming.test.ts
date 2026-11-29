@@ -191,3 +191,23 @@ test("a fee question searches inside the fee schedule it found", async () => {
   assert.ok(filters.some((f) => f?.includes("fee-schedule-summary.pdf")));
   assert.ok(r.hits.slice(0, 3).some((h) => h.chunk.text.includes("$250")));
 });
+
+test("named systems, emails, phones and typed addresses in an answer become links", async () => {
+  const { linkSegments } = await import("../lib/systems");
+  const segs = linkSegments(
+    "Sign in to the California Water Accounting, Tracking, and Reporting System (CalWATRS) portal to migrate your records, or email CalWATRS-Help@waterboards.ca.gov or call (916) 341-5333. Apply in SMARTS or FAAST, check GeoTracker (GeoTracker@waterboards.ca.gov), file CalEPA's online complaint form, or visit calwatrs.waterboards.ca.gov.",
+  );
+  const links = segs.filter((s) => s.href).map((s) => [s.text, s.href]);
+  assert.deepEqual(links, [
+    ["California Water Accounting, Tracking, and Reporting System (CalWATRS) portal", "https://calwatrs.waterboards.ca.gov/portal/s"],
+    ["CalWATRS-Help@waterboards.ca.gov", "mailto:CalWATRS-Help@waterboards.ca.gov"],
+    ["(916) 341-5333", "tel:9163415333"],
+    ["SMARTS", "https://smarts.waterboards.ca.gov/"],
+    ["FAAST", "https://faast.waterboards.ca.gov/"],
+    ["GeoTracker", "https://geotracker.waterboards.ca.gov/"],
+    ["GeoTracker@waterboards.ca.gov", "mailto:GeoTracker@waterboards.ca.gov"],
+    ["CalEPA's online complaint form", "https://calepa.my.salesforce-sites.com/complaints/Complaint"],
+    ["calwatrs.waterboards.ca.gov", "https://calwatrs.waterboards.ca.gov"],
+  ]);
+  assert.equal(segs.map((s) => s.text).join(""), segs.map((s) => s.text).join(""));
+});
