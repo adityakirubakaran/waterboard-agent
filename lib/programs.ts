@@ -18,8 +18,12 @@ export interface ProgramCard {
   url: string; // the program page the card was checked against (what a citation links to)
   /** Matched against the visitor's words (all turns). */
   match: RegExp[];
+  /** Not matched when the visitor's words also match this (a "treatment plant operator" asking about wastewater). */
+  unless?: RegExp;
   /** A search result from a page under one of these paths also brings the card along. */
   paths: string[];
+  /** Where the program's own search looks (default: paths), when the answer often sits in a shared file. */
+  searchPaths?: string[];
   text: string;
 }
 
@@ -62,7 +66,7 @@ export const PROGRAMS: ProgramCard[] = [
     id: "clean-water-srf",
     name: "Clean Water State Revolving Fund (CWSRF)",
     url: `${WB}/water_issues/programs/grants_loans/srf/`,
-    match: [/\bclean water (state revolving|srf)\b|\bcwsrf\b|\b(sewer|sewage|wastewater)\b.*\b(fund\w*|loan|grant|money|financ\w*)\b|\b(fund\w*|loan|grant|money|financ\w*)\b.*\b(sewer|sewage|wastewater)\b/i],
+    match: [/\bfaast\b/i, /\bclean water (state revolving|srf)\b|\bcwsrf\b|\b(sewer|sewage|wastewater)\b.*\b(fund\w*|loan|grant|money|financ\w*)\b|\b(fund\w*|loan|grant|money|financ\w*)\b.*\b(sewer|sewage|wastewater)\b/i],
     paths: ["/water_issues/programs/grants_loans/srf/"],
     text:
       "Where to apply: FAAST, the Financial Assistance Application Submittal Tool (Submit Application on the Clean Water SRF page). " +
@@ -73,7 +77,7 @@ export const PROGRAMS: ProgramCard[] = [
     id: "drinking-water-srf",
     name: "Drinking Water State Revolving Fund (DWSRF)",
     url: `${WB}/drinking_water/services/funding/SRF.html`,
-    match: [/\bdrinking water (state revolving|srf)\b|\bdwsrf\b|\b(well|nitrate|arsenic|treatment|water (system|company|district|department)|lead (pipes?|service lines?))\b.*\b(fund\w*|loan|grant|money|afford|financ\w*)\b|\b(fund\w*|loan|grant|money|afford|financ\w*)\b.*\b(well|nitrate|arsenic|water (system|company)|lead (pipes?|service lines?))\b/i],
+    match: [/\bfaast\b/i, /\bdrinking water (state revolving|srf)\b|\bdwsrf\b|\b(well|nitrate|arsenic|treatment|water (system|company|district|department)|lead (pipes?|service lines?))\b.*\b(fund\w*|loan|grant|money|afford|financ\w*)\b|\b(fund\w*|loan|grant|money|afford|financ\w*)\b.*\b(well|nitrate|arsenic|water (system|company)|lead (pipes?|service lines?))\b/i],
     paths: ["/drinking_water/services/funding/"],
     text:
       "Where to apply: FAAST, the Financial Assistance Application Submittal Tool (Submit Application on the Drinking Water SRF page). " +
@@ -105,8 +109,13 @@ export const PROGRAMS: ProgramCard[] = [
     id: "water-rights-fees",
     name: "Water Rights Fees",
     url: `${WB}/resources/fees/water_rights/`,
-    match: [/\bwater rights?\b.*\b(fee|invoice|bill|cost|pay)\w*|\b(fee|invoice|bill)\w*\b.*\bwater rights?\b/i],
+    match: [
+      /\bwater rights?\b.*\b(fee|invoice|bill|cost|pay)\w*|\b(fee|invoice|bill)\w*\b.*\bwater rights?\b/i,
+      /\b(stock ?pond|small domestic|small irrigation)\b.*\b(fees?|cost\w*|how much|price)\b|\b(fees?|cost\w*|how much|price)\b.*\b(stock ?pond|small domestic|small irrigation)\b/i,
+    ],
     paths: ["/resources/fees/water_rights"],
+    // the fees page lists no amounts; they sit in the FY fee schedule summary it links
+    searchPaths: ["/resources/fees/water_rights", "/resources/fees/stakeholder/docs/fee-schedule-summary"],
     text:
       "Annual Water Rights Fee invoices are mailed by the California Department of Tax and Fee Administration (CDTFA). " +
       "Contact for fee questions: WaterRightsFees@waterboards.ca.gov, (916) 341-5300.",
@@ -152,6 +161,7 @@ export const PROGRAMS: ProgramCard[] = [
     name: "Drinking Water Operator Certification",
     url: `${WB}/drinking_water/certlic/occupations/DWopcert.html`,
     match: [/\b(drinking water|treatment|distribution)\b.*\b(operator|certificat\w*|exam|license|renew\w*)\b|\b(t[1-5]|d[1-5])\b/i],
+    unless: /\bwastewater\b/i,
     paths: ["/drinking_water/certlic/occupations/"],
     text: "Contact: Drinking Water Operator Certification Program, dwopcertprogram@waterboards.ca.gov, (916) 449-5611.",
   },
@@ -176,16 +186,22 @@ export const PROGRAMS: ProgramCard[] = [
 
 const MAX_CARDS = 3;
 
-/** Cards for this conversation: the latest question's matches first, then earlier turns, then matching search results. */
+/**
+ * Cards for this conversation: the latest question's matches first, then earlier turns, then all turns read
+ * together, then matching search results.
+ */
 export function matchPrograms(userTurns: string[], hits: Hit[] = [], max = MAX_CARDS): ProgramCard[] {
   const picked: ProgramCard[] = [];
   const add = (p: ProgramCard) => {
     if (picked.length < max && !picked.includes(p)) picked.push(p);
   };
+  const fits = (p: ProgramCard, text: string) => p.match.some((re) => re.test(text)) && !p.unless?.test(text);
   const last = userTurns[userTurns.length - 1] ?? "";
-  for (const p of PROGRAMS) if (p.match.some((re) => re.test(last))) add(p);
-  const earlier = userTurns.slice(0, -1).join("\n");
-  if (earlier) for (const p of PROGRAMS) if (p.match.some((re) => re.test(earlier))) add(p);
+  for (const p of PROGRAMS) if (fits(p, last)) add(p);
+  const earlier = userTurns.slice(0, -1).join(" ");
+  if (earlier) for (const p of PROGRAMS) if (fits(p, earlier)) add(p);
+  // a program can take two turns to name ("I'm looking for funding" ... "to upgrade our sewage plant")
+  if (earlier) for (const p of PROGRAMS) if (fits(p, `${earlier} ${last}`)) add(p);
   for (const h of hits.slice(0, 4)) {
     const path = h.chunk.url.replace(/^https?:\/\/[^/]+/, "");
     for (const p of PROGRAMS) if (p.paths.some((pre) => path.startsWith(pre) || path.includes(pre))) add(p);

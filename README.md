@@ -34,6 +34,8 @@ visitor question
   -> at the same time:
        full-site search with the visitor's words + the site's own terms (lib/queryTerms.ts)
        query rewrite (small Gemini model, minimal thinking, cut off after 2.5 s)
+       a question that names a program (lib/programs.ts): also search inside that program's own pages
+         (up to 2 programs, 3 passages; the dense search alone lets NPDES orders crowd out the one form)
   -> full-site search with the rewritten queries; snapshot search (BM25) with all of them
      -> fee questions: also search inside the fee schedule the results point to (a table row can rank far down)
      -> top 14 passages, at most 3 per page

@@ -192,6 +192,39 @@ test("a fee question searches inside the fee schedule it found", async () => {
   assert.ok(r.hits.slice(0, 3).some((h) => h.chunk.text.includes("$250")));
 });
 
+test("a question that belongs to a program is also searched inside that program's pages", async () => {
+  const WB = "https://www.waterboards.ca.gov";
+  const mk = (id: string, url: string, text: string): Hit => ({ score: 1, chunk: { id, sourceId: id, url, title: id, section: "", format: "pdf", page: 1, text } });
+  // the unfiltered search returns 20 NPDES orders that mention wastewater treatment plants
+  const noise = Array.from({ length: 20 }, (_, i) => mk(`npdes${i}`, `${WB}/centralvalley/board_decisions/adopted_orders/r5-${i}.pdf`, `Order R5-${i} wastewater treatment plant`));
+  const filters: string[] = [];
+  const r = await searchAll([{ role: "user", content: "What is the examination application fee for the Grade II Wastewater Treatment Plant Operator certificate?" }], {
+    corpus,
+    rewrite: false,
+    vectorSearch: async (_qs, _k, o) => {
+      if (!o?.filter) return noise;
+      filters.push(o.filter);
+      return o.filter.includes("/water_issues/programs/operator_certification/")
+        ? [mk("exam-app", `${WB}/water_issues/programs/operator_certification/docs/forms/exam-app.pdf`, "Grade II Exam $382 Re-Exam $270")]
+        : [];
+    },
+  });
+  assert.ok(filters.some((f) => f === "url GLOB '*/water_issues/programs/operator_certification/*'"), filters.join(" | "));
+  // a "treatment plant operator" asking about wastewater is not sent to the drinking water program
+  assert.ok(!filters.some((f) => f.includes("/drinking_water/certlic/")), filters.join(" | "));
+  assert.ok(r.hits.slice(0, 3).some((h) => h.chunk.text.includes("$382")));
+  assert.equal(r.timings.programRows, 1);
+});
+
+test("program cards: FAAST, two-turn requests and stock pond fees", () => {
+  const ids = (turns: string[]) => matchPrograms(turns).map((p) => p.id);
+  assert.deepEqual(ids(["I submitted my loan application in FAAST a few months ago. Has it been approved yet?"]).slice(0, 2), ["clean-water-srf", "drinking-water-srf"]);
+  assert.ok(ids(["I'm looking for funding for a project. How do I apply?", "We're a small city and need to upgrade our sewage treatment plant."]).includes("clean-water-srf"));
+  assert.deepEqual(ids(["How much does it cost to register a small stock pond for my cattle?"]).slice(0, 2), ["water-rights", "water-rights-fees"]);
+  assert.ok(!ids(["How do I renew my Grade II wastewater treatment plant operator certificate?"]).includes("dw-operators"));
+  assert.ok(ids(["How do I renew my T2 treatment operator certificate?"]).includes("dw-operators"));
+});
+
 test("named systems, emails, phones and typed addresses in an answer become links", async () => {
   const { linkSegments } = await import("../lib/systems");
   const segs = linkSegments(

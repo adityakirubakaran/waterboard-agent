@@ -216,6 +216,9 @@ export interface Timings {
   /** Queries answered by the dense-only result because the hybrid one was slow. */
   sparseWins?: number;
   feeDrillMs?: number;
+  /** The search inside the matched programs' own pages, and how many of its passages were added. */
+  programMs?: number;
+  programRows?: number;
   searchMs?: number;
   firstTextMs?: number;
   answerMs?: number;
@@ -352,6 +355,23 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
         })
       : Promise.resolve([]);
 
+  // Program pages: the dense search is weak on exact wording (a Grade II exam fee, the names of the four
+  // application packages), and NPDES orders that mention the same words crowd out the one form that has the
+  // answer. A question that clearly belongs to a program is also searched inside that program's own pages,
+  // where the form or fact sheet has little competition. A filtered query takes about 0.2 s and starts now.
+  const userTurns = convo.filter((m) => m.role === "user").map((m) => m.content);
+  const scopes = search && opts.programCards !== false ? matchPrograms(userTurns, [], PROGRAM_SCOPES) : [];
+  const p0 = performance.now();
+  const inPrograms: Promise<Hit[]> =
+    search && scopes.length
+      ? Promise.all(
+          scopes.map((p) => search([base], 4, { filter: programFilter(p.searchPaths ?? p.paths), timeoutMs: 3000 }).catch(() => [] as Hit[])),
+        ).then((found) => {
+          timings.programMs = Math.round(performance.now() - p0);
+          return mergeHits(found, 6, 2);
+        })
+      : Promise.resolve([]);
+
   let rewritten: string[] | undefined;
   if (opts.rewrite !== false) {
     const r0 = performance.now();
@@ -405,12 +425,28 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
 
   const rows = (await drill).filter((h) => !hits.some((x) => passageKey(x) === passageKey(h)));
   if (rows.length) hits = mergeHits([rows.slice(0, 4), hits], opts.k ?? EXCERPTS, 4, [1, 1]);
+
+  const have = new Set(hits.map(passageKey));
+  const progRows = (await inPrograms).filter((h) => !have.has(passageKey(h))).slice(0, PROGRAM_ROWS);
+  if (progRows.length) {
+    hits = mergeHits([progRows, hits], opts.k ?? EXCERPTS, 4, [1, 1]);
+    timings.programRows = progRows.length;
+  }
   out.hits = hits;
   if (stats.plainMs.length) timings.queryMs = stats.plainMs;
   if (stats.recentMs !== undefined) timings.recentMs = stats.recentMs;
   if (stats.sparseWins) timings.sparseWins = stats.sparseWins;
   timings.searchMs = Math.round(performance.now() - t0);
   return out;
+}
+
+/** How many matched programs get their own search, and how many of its passages can join the excerpts. */
+export const PROGRAM_SCOPES = 2;
+export const PROGRAM_ROWS = 3;
+
+/** Upstash metadata filter for pages under any of a program's paths. */
+export function programFilter(paths: string[]): string {
+  return paths.map((p) => `url GLOB '*${p.replace(/['*?[\]]/g, "")}*'`).join(" OR ");
 }
 
 /** Questions about how much something costs, and files that look like fee schedules. */
