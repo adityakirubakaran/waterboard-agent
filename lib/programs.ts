@@ -1,0 +1,212 @@
+import type { Hit } from "./retrieval";
+
+/**
+ * Program directory: for the programs visitors ask about most, where to apply or file and who to contact.
+ * In the conversation tests, most critical misses named the right program but left out where to apply
+ * (FAAST, SMARTS, CalWATRS), so these short cards ride along with the search results whenever a question
+ * touches the program. Each line was checked word for word on the program's page (CHECKED below); the
+ * model cites a card like any other excerpt, and the citation links to that page.
+ *
+ * Keep cards to where-to-apply and contacts. Fees, deadlines and rules come from the pages themselves.
+ */
+
+export const CHECKED = "November 28, 2026";
+
+export interface ProgramCard {
+  id: string;
+  name: string;
+  url: string; // the program page the card was checked against (what a citation links to)
+  /** Matched against the visitor's words (all turns). */
+  match: RegExp[];
+  /** A search result from a page under one of these paths also brings the card along. */
+  paths: string[];
+  text: string;
+}
+
+const WB = "https://www.waterboards.ca.gov";
+
+export const PROGRAMS: ProgramCard[] = [
+  {
+    id: "construction-stormwater",
+    name: "Construction Stormwater General Permit",
+    url: `${WB}/water_issues/programs/stormwater/construction.html`,
+    match: [/\b(grad(e|ing)|construct\w*|build\w*|contractor|acres?|lot)\b.*\bstorm ?water\b|\bstorm ?water\b.*\b(grad(e|ing)|construct\w*|build\w*|contractor|acres?|lot)\b/i],
+    paths: ["/water_issues/programs/stormwater/construction"],
+    text:
+      "Construction sites that disturb one or more acres of soil (or less than one acre if part of a larger plan that disturbs one or more acres) need coverage under the Construction Stormwater General Permit. " +
+      "Where to apply: SMARTS, the Water Boards' online stormwater system (Visit SMARTS on the Construction Stormwater page). " +
+      "Contact: stormwater@waterboards.ca.gov, toll free 1-(866)-563-3107. Projects in the Lake Tahoe Basin use the Lahontan Regional Board's own permit instead of the statewide permit.",
+  },
+  {
+    id: "industrial-stormwater",
+    name: "Industrial Stormwater General Permit",
+    url: `${WB}/water_issues/programs/stormwater/industrial.html`,
+    match: [/\b(factory|manufactur\w*|industrial|facility|plant|warehouse|business|shop|yard)\b.*\bstorm ?water\b|\bstorm ?water\b.*\b(factory|manufactur\w*|industrial|facility|business|shop|yard)\b/i],
+    paths: ["/water_issues/programs/stormwater/industrial", "/water_issues/programs/stormwater/igp"],
+    text:
+      "Industrial facilities in covered categories (checked by the facility's Standard Industrial Classification (SIC) code) need coverage under the Industrial General Permit. " +
+      "Where to apply: SMARTS, the Water Boards' online stormwater system. " +
+      "Contact: stormwater@waterboards.ca.gov, toll free 1-(866)-563-3107.",
+  },
+  {
+    id: "cannabis",
+    name: "Cannabis Cultivation General Order (water quality)",
+    url: `${WB}/water_issues/programs/cannabis/cannabis_water_quality.html`,
+    match: [/\bcannabis\b|\bmarijuana\b/i],
+    paths: ["/water_issues/programs/cannabis/"],
+    text:
+      "Cannabis cultivators enroll under the Cannabis Cultivation General Order through the Cannabis Cultivation Program Portal, and the State Water Board then issues a Notice of Applicability. " +
+      "Contact: DWQ.cannabis@waterboards.ca.gov.",
+  },
+  {
+    id: "clean-water-srf",
+    name: "Clean Water State Revolving Fund (CWSRF)",
+    url: `${WB}/water_issues/programs/grants_loans/srf/`,
+    match: [/\bclean water (state revolving|srf)\b|\bcwsrf\b|\b(sewer|sewage|wastewater)\b.*\b(fund\w*|loan|grant|money|financ\w*)\b|\b(fund\w*|loan|grant|money|financ\w*)\b.*\b(sewer|sewage|wastewater)\b/i],
+    paths: ["/water_issues/programs/grants_loans/srf/"],
+    text:
+      "Where to apply: FAAST, the Financial Assistance Application Submittal Tool (Submit Application on the Clean Water SRF page). " +
+      "Applicants can follow an application with the Check Application Status tool on the same page; forms are under View Forms & Guidance. " +
+      "Contact: CleanWaterSRF@waterboards.ca.gov, voicemail (916) 327-9978.",
+  },
+  {
+    id: "drinking-water-srf",
+    name: "Drinking Water State Revolving Fund (DWSRF)",
+    url: `${WB}/drinking_water/services/funding/SRF.html`,
+    match: [/\bdrinking water (state revolving|srf)\b|\bdwsrf\b|\b(well|nitrate|arsenic|treatment|water (system|company|district|department)|lead (pipes?|service lines?))\b.*\b(fund\w*|loan|grant|money|afford|financ\w*)\b|\b(fund\w*|loan|grant|money|afford|financ\w*)\b.*\b(well|nitrate|arsenic|water (system|company)|lead (pipes?|service lines?))\b/i],
+    paths: ["/drinking_water/services/funding/"],
+    text:
+      "Where to apply: FAAST, the Financial Assistance Application Submittal Tool (Submit Application on the Drinking Water SRF page). " +
+      "Applicants can follow an application with the Check Application Status tool on the same page. " +
+      "Contact: DrinkingWaterSRF@waterboards.ca.gov, voicemail (916) 327-9978; small, disadvantaged communities: DFA-OSWS@waterboards.ca.gov. " +
+      "Lead service line inventory and replacement funding goes through the Lead Service Line Funding Program (applications in FAAST; DFA-LSLR@waterboards.ca.gov).",
+  },
+  {
+    id: "schools-funding",
+    name: "Drinking Water for Schools and Urgent Drinking Water Needs",
+    url: `${WB}/water_issues/programs/grants_loans/schools/`,
+    match: [/\bschools?\b.*\b(water|well)\b|\b(dry|failed) well\b/i],
+    paths: ["/water_issues/programs/grants_loans/schools/", "/water_issues/programs/grants_loans/urgent_water_needs"],
+    text:
+      "Public schools facing drinking water emergencies (well failure, emergency repairs) can get Urgent Drinking Water Needs funding; the Drinking Water for Schools program also funds school projects. " +
+      "Contact: DFA-CAA@waterboards.ca.gov, (916) 319-9066.",
+  },
+  {
+    id: "water-rights",
+    name: "Division of Water Rights and CalWATRS",
+    url: `${WB}/waterrights/water_issues/programs/registrations/`,
+    match: [/\bwater rights?\b|\bdivert\w*|\bdiversion\b|\bcalwatrs\b|\bewrims\b|\bstock ?pond\b|\b(point of diversion|change petition)\b/i],
+    paths: ["/waterrights/"],
+    text:
+      "Water right applications, petitions and annual water use reports are filed online in CalWATRS (calwatrs.waterboards.ca.gov). Small domestic and livestock stockpond uses can be registered through the Registrations program. " +
+      "Contact: Division of Water Rights, dwr@waterboards.ca.gov, (916) 341-5300. CalWATRS login or PIN help: CalWATRS-Help@waterboards.ca.gov, (916) 341-5333.",
+  },
+  {
+    id: "water-rights-fees",
+    name: "Water Rights Fees",
+    url: `${WB}/resources/fees/water_rights/`,
+    match: [/\bwater rights?\b.*\b(fee|invoice|bill|cost|pay)\w*|\b(fee|invoice|bill)\w*\b.*\bwater rights?\b/i],
+    paths: ["/resources/fees/water_rights"],
+    text:
+      "Annual Water Rights Fee invoices are mailed by the California Department of Tax and Fee Administration (CDTFA). " +
+      "Contact for fee questions: WaterRightsFees@waterboards.ca.gov, (916) 341-5300.",
+  },
+  {
+    id: "water-quality-fees",
+    name: "Water Quality Fees",
+    url: `${WB}/resources/fees/water_quality/`,
+    match: [/\b(water quality|permit|storm ?water|npdes|discharge)\b.*\b(fee|invoice|bill)\w*|\b(fee|invoice|bill)\w*\b.*\b(water quality|storm ?water|npdes|discharge) permit\b/i],
+    paths: ["/resources/fees/water_quality"],
+    text: "Contact for water quality fee and invoice questions: SWFees@waterboards.ca.gov, (916) 341-5247.",
+  },
+  {
+    id: "ust-cleanup",
+    name: "Underground Storage Tank (UST) Cleanup Program",
+    url: `${WB}/water_issues/programs/ust/`,
+    match: [/\b(gas station|fuel|leak\w*|ust|underground (storage )?tanks?|cleanup|low[- ]threat closure)\b/i],
+    paths: ["/water_issues/programs/ust/"],
+    text:
+      "Leaking underground fuel tank cleanups are tracked in GeoTracker. " +
+      "Contact: UST Cleanup Program, DWQ-USTCleanup@waterboards.ca.gov; GeoTracker questions: GeoTracker@waterboards.ca.gov.",
+  },
+  {
+    id: "ust-cleanup-fund",
+    name: "UST Cleanup Fund",
+    url: `${WB}/water_issues/programs/ustcf/`,
+    match: [/\bcleanup fund\b|\bustcf\b|\breimburse\w*/i],
+    paths: ["/water_issues/programs/ustcf/"],
+    text: "The UST Cleanup Fund page links its Payment Status page, GeoTracker claim status reports and its Contact the Fund page.",
+  },
+  {
+    id: "report-pollution",
+    name: "Reporting pollution or a spill",
+    url: `${WB}/sanfranciscobay/report_problem.html`,
+    match: [/\b(report|tell|who do i (call|tell)|complain\w*)\b.*\b(dump\w*|spill\w*|pollut\w*|oil\w*|discharg\w*|storm drain|creek|river)\b|\b(dump\w*|spill\w*|oily|pouring)\b.*\b(storm drain|creek|river|stream|street)\b/i],
+    paths: ["/report_problem", "/water_issues/programs/enforcement/"],
+    text:
+      "To report pollution happening now: call 911 (most cities train first responders to follow up on storm drain pollution) or the State Office of Emergency Services 24/7 spill report line at 800-852-7550. " +
+      "You can also file CalEPA's online environmental complaint form (Report an Environmental Concern), which is sent to the right agency.",
+  },
+  {
+    id: "dw-operators",
+    name: "Drinking Water Operator Certification",
+    url: `${WB}/drinking_water/certlic/occupations/DWopcert.html`,
+    match: [/\b(drinking water|treatment|distribution)\b.*\b(operator|certificat\w*|exam|license|renew\w*)\b|\b(t[1-5]|d[1-5])\b/i],
+    paths: ["/drinking_water/certlic/occupations/"],
+    text: "Contact: Drinking Water Operator Certification Program, dwopcertprogram@waterboards.ca.gov, (916) 449-5611.",
+  },
+  {
+    id: "ww-operators",
+    name: "Wastewater Operator Certification",
+    url: `${WB}/water_issues/programs/operator_certification/operator_certification.html`,
+    match: [/\bwastewater\b.*\b(operator|certificat\w*|exam|license|renew\w*)\b|\b(operator|certificat\w*|exam)\b.*\bwastewater\b/i],
+    paths: ["/water_issues/programs/operator_certification/"],
+    text: "Contact: Wastewater Operator Certification Program, wwopcertprogram@waterboards.ca.gov, (916) 341-5819.",
+  },
+  {
+    id: "lahontan",
+    name: "Lahontan Regional Water Board (Region 6)",
+    url: `${WB}/lahontan/about_us/contact_us.html`,
+    match: [/\btahoe\b|\blahontan\b|\bvictorville\b|\bmammoth\b|\btruckee\b/i],
+    paths: ["/lahontan/"],
+    text:
+      "South Lake Tahoe Office: 2501 Lake Tahoe Blvd, So. Lake Tahoe, CA 96150; RB6-Lahontan@waterboards.ca.gov; main line (530) 542-5400.",
+  },
+];
+
+const MAX_CARDS = 3;
+
+/** Cards for this conversation: the latest question's matches first, then earlier turns, then matching search results. */
+export function matchPrograms(userTurns: string[], hits: Hit[] = [], max = MAX_CARDS): ProgramCard[] {
+  const picked: ProgramCard[] = [];
+  const add = (p: ProgramCard) => {
+    if (picked.length < max && !picked.includes(p)) picked.push(p);
+  };
+  const last = userTurns[userTurns.length - 1] ?? "";
+  for (const p of PROGRAMS) if (p.match.some((re) => re.test(last))) add(p);
+  const earlier = userTurns.slice(0, -1).join("\n");
+  if (earlier) for (const p of PROGRAMS) if (p.match.some((re) => re.test(earlier))) add(p);
+  for (const h of hits.slice(0, 4)) {
+    const path = h.chunk.url.replace(/^https?:\/\/[^/]+/, "");
+    for (const p of PROGRAMS) if (p.paths.some((pre) => path.startsWith(pre) || path.includes(pre))) add(p);
+  }
+  return picked;
+}
+
+/** A card in the same shape as a search result, so it is shown and cited like one. */
+export function cardHit(p: ProgramCard): Hit {
+  return {
+    score: 0,
+    chunk: {
+      id: `program-${p.id}`,
+      sourceId: "program-directory",
+      url: p.url,
+      title: `${p.name} (program directory)`,
+      section: "Program directory",
+      format: "html",
+      heading: `Where to apply and who to contact (checked on the live page ${CHECKED})`,
+      text: p.text,
+      date: CHECKED,
+    },
+  };
+}

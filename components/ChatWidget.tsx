@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { DISCLAIMER } from "@/lib/constants";
 import { ASK_EVENT } from "./ask";
 
@@ -14,15 +14,24 @@ interface Msg {
   content: string;
   sources?: Source[];
   status?: string;
+  followUps?: string[];
+  options?: string[];
+  streaming?: boolean;
   error?: boolean;
+  /** For an error: the question to send again. */
+  retry?: string;
 }
+
+type Stage = "searching" | "writing" | null;
 
 const STARTERS = [
   "How much is the grade 2 drinking water operator exam?",
   "When is my annual water use report due?",
   "Do I need a storm water permit for my business?",
-  "How much does it cost to register a small stock pond?",
+  "Who do I tell if I see someone dumping into a creek?",
 ];
+
+const DROPPED = "The connection dropped before the answer arrived. Please try again.";
 
 /** A random id per browser tab, so the log can group one visitor's questions without knowing who they are. */
 function sessionId(): string {
@@ -39,16 +48,65 @@ function sessionId(): string {
   }
 }
 
-function Drop() {
-  return (
-    <svg viewBox="0 0 40 40" aria-hidden="true">
-      <path d="M20 4c6.5 8.7 11 14.6 11 20.2A11 11 0 0 1 9 24.2C9 18.6 13.5 12.7 20 4Z" fill="currentColor" />
-    </svg>
-  );
-}
-
 function isPdf(url: string) {
   return /\.pdf(#|$)/i.test(url);
+}
+
+/** Emails and phone numbers in an answer become links the visitor can tap. */
+function Linkify({ text }: { text: string }) {
+  const re = /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,})|((?:1-?)?\(?\d{3}\)?[\s.-]?-?\d{3}-\d{4})/gi;
+  const out: React.ReactNode[] = [];
+  let last = 0;
+  for (const m of text.matchAll(re)) {
+    const i = m.index ?? 0;
+    if (i > last) out.push(text.slice(last, i));
+    const v = m[0].replace(/[.,;:]+$/, "");
+    out.push(
+      m[1] ? (
+        <a key={i} href={`mailto:${v}`}>
+          {v}
+        </a>
+      ) : (
+        <a key={i} href={`tel:${v.replace(/[^0-9]/g, "")}`}>
+          {v}
+        </a>
+      ),
+    );
+    last = i + v.length;
+  }
+  if (last < text.length) out.push(text.slice(last));
+  return <>{out}</>;
+}
+
+/** The answer, with its closing "Next step:" sentence set apart so the visitor sees what to do. */
+function AnswerText({ text, streaming }: { text: string; streaming?: boolean }) {
+  const at = text.search(/\bNext step:/);
+  const main = (at >= 0 ? text.slice(0, at) : text).trim();
+  const rest = at >= 0 ? text.slice(at + "Next step:".length).trim() : "";
+  const next = rest ? rest[0].toUpperCase() + rest.slice(1) : "";
+  return (
+    <>
+      {main && (
+        <div className="msg-text">
+          {main.split(/\n{2,}/).map((p, i) => (
+            <p key={i}>
+              <Linkify text={p} />
+            </p>
+          ))}
+          {streaming && !next && <span className="caret" aria-hidden="true" />}
+        </div>
+      )}
+      {next && (
+        <div className="next-step">
+          <span className="next-step-label">Next step</span>
+          <p>
+            <Linkify text={next} />
+            {streaming && <span className="caret" aria-hidden="true" />}
+          </p>
+        </div>
+      )}
+    </>
+  );
 }
 
 export default function ChatWidget() {
@@ -56,19 +114,32 @@ export default function ChatWidget() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
+  const [stage, setStage] = useState<Stage>(null);
   const session = useRef<string>("");
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const msgsRef = useRef<Msg[]>([]);
+  const warmed = useRef(false);
   msgsRef.current = msgs;
 
-  useEffect(() => {
-    session.current = sessionId();
+  // load the assistant's pages on the server while the visitor is still reading or typing
+  const warm = useCallback(() => {
+    if (warmed.current) return;
+    warmed.current = true;
+    fetch("/api/chat", { method: "GET", cache: "no-store" }).catch(() => {
+      warmed.current = false;
+    });
   }, []);
 
   useEffect(() => {
+    session.current = sessionId();
+    const t = setTimeout(warm, 1500);
+    return () => clearTimeout(t);
+  }, [warm]);
+
+  useEffect(() => {
     bodyRef.current?.scrollTo({ top: bodyRef.current.scrollHeight, behavior: "smooth" });
-  }, [msgs, busy]);
+  }, [msgs, stage]);
 
   useEffect(() => {
     if (open) inputRef.current?.focus();
@@ -86,8 +157,17 @@ export default function ChatWidget() {
     const el = inputRef.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = `${Math.min(el.scrollHeight, 132)}px`;
+    el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
   }, [input]);
+
+  /** Update the assistant message at the end of the list (the one being written). */
+  const patchLast = (patch: (m: Msg) => Msg) =>
+    setMsgs((all) => {
+      const copy = all.slice();
+      const i = copy.length - 1;
+      if (i >= 0 && copy[i].role === "assistant") copy[i] = patch(copy[i]);
+      return copy;
+    });
 
   const send = useCallback(
     async (text: string) => {
@@ -95,44 +175,103 @@ export default function ChatWidget() {
       if (!q || busy) return;
       setOpen(true);
       setInput("");
-      const history: Msg[] = [...msgsRef.current.filter((m) => !m.error), { role: "user", content: q }];
-      setMsgs((m) => [...m, { role: "user", content: q }]);
+      const history = [...msgsRef.current.filter((m) => !m.error && !m.streaming), { role: "user" as const, content: q }];
+      setMsgs((m) => [...m.filter((x) => !x.error), { role: "user", content: q }, { role: "assistant", content: "", streaming: true }]);
       setBusy(true);
+      setStage("searching");
+
+      let gotText = false;
+      const attempt = async () => {
+        const ctrl = new AbortController();
+        const timer = setTimeout(() => ctrl.abort(), 75_000);
+        try {
+          const res = await fetch("/api/chat", {
+            method: "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({ session: session.current, stream: true, messages: history.map((m) => ({ role: m.role, content: m.content })) }),
+            signal: ctrl.signal,
+          });
+          if (!res.ok || !res.body) {
+            const data = await res.json().catch(() => ({}));
+            throw new Error(data.error ?? "The assistant didn't respond. Try again in a moment.");
+          }
+          const reader = res.body.getReader();
+          const dec = new TextDecoder();
+          let buf = "";
+          let finished = false;
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buf += dec.decode(value, { stream: true });
+            let nl: number;
+            while ((nl = buf.indexOf("\n")) >= 0) {
+              const line = buf.slice(0, nl).trim();
+              buf = buf.slice(nl + 1);
+              if (!line) continue;
+              const ev = JSON.parse(line);
+              if (ev.type === "stage") setStage(ev.stage);
+              else if (ev.type === "delta") {
+                gotText = true;
+                setStage(null);
+                patchLast((m) => ({ ...m, content: m.content + ev.text }));
+              } else if (ev.type === "final") {
+                finished = true;
+                patchLast(() => ({
+                  role: "assistant",
+                  content: ev.answer,
+                  sources: ev.sources ?? [],
+                  status: ev.status,
+                  followUps: ev.followUps ?? [],
+                  options: ev.options ?? [],
+                }));
+              } else if (ev.type === "error") {
+                throw new Error(ev.error ?? "Sorry, something went wrong. Please try again.");
+              }
+            }
+          }
+          if (!finished) throw new TypeError(DROPPED);
+        } finally {
+          clearTimeout(timer);
+        }
+      };
+
       try {
-        const res = await fetch("/api/chat", {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            session: session.current,
-            messages: history.map((m) => ({ role: m.role, content: m.content })),
-          }),
-        });
-        const data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error ?? "The assistant didn't respond. Try again in a moment.");
-        setMsgs((m) => [...m, { role: "assistant", content: data.answer, sources: data.sources ?? [], status: data.status }]);
+        try {
+          await attempt();
+        } catch (e) {
+          // a dropped connection before any text arrived: one quiet retry
+          if (e instanceof TypeError && !gotText) {
+            await new Promise((r) => setTimeout(r, 700));
+            await attempt();
+          } else throw e;
+        }
       } catch (e) {
-        setMsgs((m) => [...m, { role: "assistant", content: String((e as Error).message ?? e), error: true }]);
+        const msg = e instanceof TypeError || (e as Error).name === "AbortError" ? DROPPED : String((e as Error).message ?? e);
+        patchLast(() => ({ role: "assistant", content: msg, error: true, retry: q }));
       } finally {
         setBusy(false);
+        setStage(null);
         inputRef.current?.focus();
       }
     },
     [busy],
   );
 
-  // the hero box, the "Try" questions and the program questions open the chat with a question
+  // the header search, the sidebar panel and other buttons open the chat with a question
   useEffect(() => {
     const onAsk = (e: Event) => void send(String((e as CustomEvent).detail ?? ""));
     window.addEventListener(ASK_EVENT, onAsk);
     return () => window.removeEventListener(ASK_EVENT, onAsk);
   }, [send]);
 
+  const lastBot = [...msgs].reverse().find((m) => m.role === "assistant" && !m.streaming && !m.error);
+
   if (!open) {
     return (
-      <button type="button" className="launcher" onClick={() => setOpen(true)}>
-        <span className="launcher-mark">
-          <Drop />
-        </span>
+      <button type="button" className="launcher" onClick={() => setOpen(true)} onMouseEnter={warm} onFocus={warm}>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M4 5h16v11H10l-5 4v-4H4z" />
+        </svg>
         Ask the Water Boards
       </button>
     );
@@ -141,13 +280,15 @@ export default function ChatWidget() {
   return (
     <section className="chat" role="dialog" aria-label="Water Boards Assistant">
       <header className="chat-head">
-        <span className="chat-mark">
-          <Drop />
-        </span>
         <div className="chat-title">
           <h2>Water Boards Assistant</h2>
-          <p>Answers from saved Water Board pages</p>
+          <p>Answers from Water Board pages, with sources</p>
         </div>
+        {msgs.length > 0 && (
+          <button type="button" className="chat-restart" onClick={() => !busy && setMsgs([])} disabled={busy}>
+            New chat
+          </button>
+        )}
         <button type="button" className="chat-close" onClick={() => setOpen(false)} aria-label="Close the assistant">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M6 6l12 12M18 6 6 18" />
@@ -160,13 +301,14 @@ export default function ChatWidget() {
         {msgs.length === 0 && (
           <div className="chat-intro">
             <p>
-              Ask about fees, permits, deadlines or forms. I&apos;ll answer from Water Board pages and link where it came
-              from. If I can&apos;t find it, I&apos;ll tell you who to contact.
+              Ask about fees, permits, deadlines or forms. I&apos;ll answer from Water Board pages, link where it came from, and tell
+              you the next step and who to contact.
             </p>
             <p className="chat-intro-note">I can&apos;t give legal advice or look up your own permit, application or payment.</p>
-            <div className="starters">
+            <p className="chips-label">Try one of these</p>
+            <div className="chips">
               {STARTERS.map((s) => (
-                <button key={s} type="button" onClick={() => void send(s)}>
+                <button key={s} type="button" className="chip" onClick={() => void send(s)}>
                   {s}
                 </button>
               ))}
@@ -179,37 +321,72 @@ export default function ChatWidget() {
             <div key={i} className="msg msg-user">
               {m.content}
             </div>
+          ) : m.streaming && !m.content ? (
+            <div key={i} className="msg msg-bot msg-wait" aria-label="The assistant is working">
+              <span className="dots" aria-hidden="true">
+                <span />
+                <span />
+                <span />
+              </span>
+              {stage === "writing" ? "Writing the answer" : "Searching Water Board pages"}
+            </div>
           ) : (
-            <div key={i} className={`msg msg-bot${m.error ? " msg-error" : ""}${m.status && m.status !== "answered" ? " msg-handoff" : ""}`}>
-              <div className="msg-text">{m.content}</div>
-              {!m.error && m.sources && m.sources.length > 0 && (
-                <div className="msg-sources">
-                  <p>{m.status === "answered" ? "Sources" : "Where to get help"}</p>
-                  <ul>
-                    {m.sources.map((s) => (
-                      <li key={s.url}>
-                        <a href={s.url} target="_blank" rel="noopener noreferrer">
-                          <span className={`doc-badge${isPdf(s.url) ? " doc-pdf" : ""}`}>{isPdf(s.url) ? "PDF" : "Page"}</span>
-                          <span className="doc-title">
-                            {s.title}
-                            {s.page && s.page > 1 ? <span className="doc-page">, page {s.page}</span> : null}
-                          </span>
-                        </a>
-                      </li>
-                    ))}
-                  </ul>
+            <Fragment key={i}>
+              <div className={`msg msg-bot${m.error ? " msg-error" : ""}${m.status && m.status !== "answered" ? ` msg-${m.status}` : ""}`}>
+                {m.error ? (
+                  <>
+                    <p className="msg-text">{m.content}</p>
+                    {m.retry && (
+                      <button type="button" className="btn btn-primary btn-sm" onClick={() => void send(m.retry!)} disabled={busy}>
+                        Try again
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <AnswerText text={m.content} streaming={m.streaming} />
+                )}
+                {!m.error && !m.streaming && m.sources && m.sources.length > 0 && (
+                  <div className="msg-sources">
+                    <p>{m.status === "answered" ? "Sources" : "Where to get help"}</p>
+                    <ul>
+                      {m.sources.map((s) => (
+                        <li key={s.url}>
+                          <a href={s.url} target="_blank" rel="noopener noreferrer">
+                            <span className={`doc-badge${isPdf(s.url) ? " doc-pdf" : ""}`}>{isPdf(s.url) ? "PDF" : "Page"}</span>
+                            <span className="doc-title">
+                              {s.title}
+                              {s.page && s.page > 1 ? <span className="doc-page">, page {s.page}</span> : null}
+                            </span>
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+              {m === lastBot && !busy && (m.options?.length ?? 0) > 0 && (
+                <div className="chips chips-options" aria-label="Choose an answer">
+                  {m.options!.map((o) => (
+                    <button key={o} type="button" className="chip chip-option" onClick={() => void send(o)}>
+                      {o}
+                    </button>
+                  ))}
                 </div>
               )}
-            </div>
+              {m === lastBot && !busy && (m.followUps?.length ?? 0) > 0 && (
+                <div className="follow-ups">
+                  <p className="chips-label">Related questions</p>
+                  <div className="chips">
+                    {m.followUps!.map((f) => (
+                      <button key={f} type="button" className="chip" onClick={() => void send(f)}>
+                        {f}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Fragment>
           ),
-        )}
-
-        {busy && (
-          <div className="typing" aria-label="The assistant is looking through the pages">
-            <span />
-            <span />
-            <span />
-          </div>
         )}
       </div>
 
@@ -238,7 +415,7 @@ export default function ChatWidget() {
             }
           }}
         />
-        <button type="submit" disabled={busy || !input.trim()} aria-label="Send">
+        <button type="submit" className="btn btn-primary" disabled={busy || !input.trim()} aria-label="Send">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M4 12h15M13 6l6 6-6 6" />
           </svg>

@@ -65,9 +65,17 @@ export function fromVectorData(data: string): string {
   return i >= 0 ? data.slice(i + 1) : data;
 }
 
-export type VectorSearch = (queries: string[], topK: number) => Promise<Hit[]>;
+export interface VectorSearchOptions {
+  /** Also run one search limited to this year's and last year's files (default true). */
+  recent?: boolean;
+  /** Give up on any single query after this long and use the others (default 4 s). */
+  timeoutMs?: number;
+  /** Metadata filter applied to every query (for example one file: url = '...'). */
+  filter?: string;
+}
 
-/** Query the index once per search query and merge the result lists by rank (reciprocal rank fusion). */
+export type VectorSearch = (queries: string[], topK: number, opts?: VectorSearchOptions) => Promise<Hit[]>;
+
 /**
  * Files filed under this year or last (".../2026/...", "...-2026.pdf"). The index holds decades of agendas and
  * notices that repeat the same wording, so without this the current agenda or schedule can lose to a 2014 copy.
@@ -77,15 +85,10 @@ export function recentFilter(now = new Date()): string {
   return `url GLOB '*${y}*' OR url GLOB '*${y - 1}*'`;
 }
 
-export const upstashSearch: VectorSearch = async (queries, topK) => {
-  const index = vectorIndex();
-  const ask = (q: string, filter?: string) =>
-    index.query({ data: q.slice(0, 2000), topK: filter ? 10 : topK, includeMetadata: true, includeData: true, filter });
-  const lists = await Promise.all([
-    ...queries.map((q) => ask(q)),
-    // one more search limited to recent files; if the filter is refused, search without it rather than fail
-    ask(queries[1] ?? queries[0], recentFilter()).catch(() => []),
-  ]);
+type QueryResult = { id: string | number; data?: string; metadata?: VectorMeta };
+
+/** Merge result lists by rank (reciprocal rank fusion). */
+export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
   const fused = new Map<string, Hit>();
   for (const list of lists) {
     list.forEach((r, rank) => {
@@ -113,4 +116,34 @@ export const upstashSearch: VectorSearch = async (queries, topK) => {
     });
   }
   return [...fused.values()].sort((a, b) => b.score - a.score);
+}
+
+/**
+ * Query the index once per search query, all at once, and merge the lists. A query that is slow or fails is
+ * dropped instead of holding up the answer; the search fails only when every query does.
+ */
+export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
+  const index = vectorIndex();
+  const timeoutMs = opts.timeoutMs ?? 4000;
+  const ask = (q: string, filter?: string): Promise<QueryResult[] | undefined> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<undefined>((resolve) => {
+      timer = setTimeout(() => resolve(undefined), timeoutMs);
+    });
+    const run = index
+      .query({ data: q.slice(0, 2000), topK: filter ? 10 : topK, includeMetadata: true, includeData: true, filter })
+      .then((r) => r as QueryResult[]);
+    return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
+  };
+  const settled = await Promise.allSettled([
+    ...queries.map((q) => (opts.filter ? ask(q, opts.filter).then((r) => r?.slice(0, topK)) : ask(q))),
+    // one more search limited to recent files; if the filter is refused or slow, the others still count
+    ...(opts.recent === false || opts.filter ? [] : [ask(queries[1] ?? queries[0], recentFilter())]),
+  ]);
+  const lists = settled.flatMap((s) => (s.status === "fulfilled" && s.value ? [s.value] : []));
+  if (!lists.length) {
+    const firstError = settled.find((s): s is PromiseRejectedResult => s.status === "rejected");
+    throw firstError ? firstError.reason : new Error(`full-site search timed out after ${timeoutMs} ms`);
+  }
+  return fuseVectorLists(lists);
 };

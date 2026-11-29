@@ -63,6 +63,10 @@ export interface AgentAnswer {
   status: AnswerStatus;
   answer: string;
   sources: CitedSource[];
+  /** Short questions the visitor is likely to ask next (shown as buttons under the answer). */
+  followUps?: string[];
+  /** For a clarifying question: answer choices the visitor can tap. */
+  options?: string[];
   /** Debug info for the eval runner (not shown in the chat). */
   debug?: {
     model?: string;
@@ -70,5 +74,7 @@ export interface AgentAnswer {
     retrieved: { chunkId: string; sourceId: string; title: string; score: number }[];
     rawCitations?: string[];
     guardrail?: string;
+    programCards?: string[];
+    timings?: { rewriteMs?: number; feeDrillMs?: number; searchMs?: number; firstTextMs?: number; answerMs?: number; totalMs?: number };
   };
 }

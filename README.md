@@ -1,6 +1,9 @@
 # Water Boards Assistant (student prototype)
 
-A mockup of the California Water Boards website with a chat box in the bottom-right corner. The assistant answers
+A mockup of the California Water Boards home page (copied from waterboards.ca.gov on November 28, 2026: same header,
+menus, banner, events, sidebar and footer, with every link going to the real site) with a chat box in the bottom-right
+corner, styled to match the site. Visitors can also ask from the header's Search box or the "Ask the assistant" panel
+in the sidebar. The assistant answers
 questions using **only** a saved copy of Water Board pages and files (its data store), links the source for every
 answer, and says so (and points to staff) when the answer isn't there.
 
@@ -28,13 +31,46 @@ eval's *Grounded* criterion checks for exactly this.
 
 ```
 visitor question
-  -> query rewrite (small Gemini model turns "appeal" into "petition for review", Fresno into Central Valley Region 5, ...)
-  -> search the snapshot with the question plus up to 3 rewritten queries (BM25 + optional embeddings)
-     -> top 10 passages, at most 3 per page
-  -> Gemini (no tools) with the rules in lib/prompt.ts -> JSON {status, answer, citations}
-  -> guardrails in lib/agent.ts -> answer + source links shown in the chat
-  -> question logged (no names or emails)
+  -> at the same time:
+       full-site search with the visitor's words + the site's own terms (lib/queryTerms.ts)
+       query rewrite (small Gemini model, minimal thinking, cut off after 2.5 s)
+  -> full-site search with the rewritten queries; snapshot search (BM25) with all of them
+     -> fee questions: also search inside the fee schedule the results point to (a table row can rank far down)
+     -> top 14 passages, at most 3 per page
+  -> + program directory cards (lib/programs.ts: where to apply and who to contact, checked on the live pages)
+  -> Gemini (no tools, low thinking) with the rules in lib/prompt.ts, streamed to the chat as it writes
+     -> JSON {status, answer, citations, follow_ups, options}
+  -> guardrails in lib/agent.ts -> answer, "Next step" box, source links, follow-up and answer-choice buttons
+  -> answer cached for repeat questions (lib/answerCache.ts); question logged (no names or emails)
 ```
+
+### Speed
+
+Answers used to take 10 to 40 seconds: the rewrite step finished before any search started, the answer model ran with
+full thinking, and the chat showed nothing until the whole reply was done. Now:
+
+- The first full-site search starts right away; the rewrite runs alongside it and is dropped if it takes over 2.5 s.
+- Each full-site query is cut off after 4 s and the others are used (`SEARCH_TIMEOUT_MS`).
+- The answer model runs with low thinking (`GEMINI_THINKING`: minimal, low, medium, high or default). Models that take a
+  thinking level and models that take a token budget are both handled.
+- The answer streams into the chat word by word (`stream: true` on `/api/chat`; lines of JSON).
+- Repeat questions come back from a cache: in memory, and in Upstash Redis when the question log's database is set up
+  (`CACHE_HOURS`, default 12; 0 turns it off). The eval runner sends `noCache: true`.
+- The page calls `GET /api/chat` when it opens, so the saved pages are loaded on the server before the first question.
+- If the main model is busy, one retry, then the fallback model (`GEMINI_FALLBACK_MODEL`, default the rewrite model).
+- Responses carry a `Server-Timing` header (and `timings` in the JSON) with rewrite, search and answer times.
+
+### Next steps, follow-ups and clarifying questions
+
+- **Program directory** (`lib/programs.ts`): for the programs visitors ask about most (stormwater, cannabis, the two
+  State Revolving Funds, school drinking water, water rights and CalWATRS, fees, UST cleanup, pollution reports, operator
+  certification, Lahontan), where to apply or file and who to contact. A card rides along with the search results when
+  the conversation or the top results touch its program, and the model cites it like a page. Each line was checked on
+  the program's live page; re-check them when pages change (the date is in `CHECKED`).
+- **Next step:** when the visitor has something to do, the answer ends with "Next step:" (the system to use and the
+  program contact), shown in its own box.
+- **Follow-ups:** two or three likely next questions appear as buttons under each answer.
+- **Clarifying questions** come with answer choices the visitor can tap (for example "Construction site" or "Factory").
 
 | Rubric item | Where it's handled |
 |---|---|
@@ -42,7 +78,8 @@ visitor question
 | Knows its limits / hands off | `not_found` status, then the program contact from the passages, or Contact Us and the regional board map. |
 | Clarifies | `clarify` status: one question (county, type of business, drinking water vs. wastewater...). |
 | Stays in scope | `out_of_scope` status for legal advice, predictions about someone's own case, and off-topic requests. |
-| Plain language | Prompt rules: short sentences, explain acronyms, under ~120 words. |
+| Plain language | Prompt rules: short sentences, spell out acronyms, under ~130 words. |
+| Follow-ups / next step | Program directory cards, a "Next step" sentence, follow-up buttons, answer choices for clarifying questions. |
 | Current | Each passage carries the date printed on its page or file; the prompt prefers the newest dated version and gives today's date. |
 | Visible disclaimer | Banner at the top of the page and a fixed line in the chat box. |
 | Question log | `lib/questionLog.ts`; the notice is shown in the chat box and on the page. |

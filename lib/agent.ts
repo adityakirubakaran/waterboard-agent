@@ -2,36 +2,89 @@ import type { AgentAnswer, AnswerStatus, ChatMessage, CitedSource } from "./type
 import { corpusAvailable, loadCorpus, normalize, retrieve, type Corpus, type Hit } from "./retrieval";
 import { upstashSearch, vectorConfigured, type VectorSearch } from "./vectorStore";
 import { officialTermsQuery } from "./queryTerms";
-import { CHAT_MODEL, REWRITE_MODEL, embedTexts, gemini, withRetry } from "./gemini";
+import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinking, withTimeout } from "./gemini";
 import { CONTACT_PAGE, REGIONAL_MAP, RESPONSE_SCHEMA, REWRITE_INSTRUCTION, systemInstruction } from "./prompt";
+import { cardHit, matchPrograms } from "./programs";
+import { AnswerStream } from "./streamAnswer";
 
 export const MAX_QUESTION_CHARS = 1000;
 export const MAX_TURNS = 12;
 
-/** A model call: takes the system prompt and the conversation, returns raw JSON text. Swappable in tests. */
-export type ModelCall = (system: string, contents: { role: "user" | "model"; text: string }[]) => Promise<{
-  text: string;
-  model?: string;
-}>;
+/** Time limits (ms). A slow step is cut short and the answer goes ahead with what is already in hand. */
+export const REWRITE_TIMEOUT_MS = Number(process.env.REWRITE_TIMEOUT_MS ?? 2500);
+export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 4000);
 
-export const geminiCall: ModelCall = async (system, contents) => {
+/** Model used when the main model is busy or down, so the visitor still gets an answer. */
+export const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL ?? REWRITE_MODEL;
+
+/**
+ * A model call: takes the system prompt and the conversation, returns raw JSON text. Swappable in tests.
+ * When `onText` is given, pieces of the reply are passed to it as they arrive.
+ */
+export type ModelCall = (
+  system: string,
+  contents: { role: "user" | "model"; text: string }[],
+  onText?: (piece: string) => void,
+) => Promise<{ text: string; model?: string }>;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const transient = (e: unknown) => {
+  const st = errorStatus(e);
+  return st === undefined
+    ? /fetch failed|ECONNRESET|ETIMEDOUT|timed out|socket hang up|terminated/i.test(String((e as Error)?.message ?? e))
+    : [429, 500, 502, 503, 504].includes(st);
+};
+
+export const geminiCall: ModelCall = async (system, contents, onText) => {
   const ai = gemini();
-  const res = await withRetry(
-    () =>
-      ai.models.generateContent({
-        model: CHAT_MODEL,
+  let emitted = false;
+  const run = (model: string) =>
+    withThinking(model, async (thinkingConfig) => {
+      const request = {
+        model,
         contents: contents.map((c) => ({ role: c.role, parts: [{ text: c.text }] })),
         config: {
           systemInstruction: system,
           temperature: 0,
           responseMimeType: "application/json",
           responseJsonSchema: RESPONSE_SCHEMA,
+          ...(thinkingConfig ? { thinkingConfig } : {}),
           // No `tools`: the model cannot search the web, open URLs or run code.
         },
-      }),
-    "generate",
-  );
-  return { text: res.text ?? "", model: res.modelVersion ?? CHAT_MODEL };
+      };
+      if (!onText) {
+        const res = await ai.models.generateContent(request);
+        return { text: res.text ?? "", model: res.modelVersion ?? model };
+      }
+      const stream = await ai.models.generateContentStream(request);
+      let text = "";
+      let version: string | undefined;
+      for await (const chunk of stream) {
+        const piece = chunk.text ?? "";
+        version ??= chunk.modelVersion;
+        if (!piece) continue;
+        text += piece;
+        emitted = true;
+        onText(piece);
+      }
+      return { text, model: version ?? model };
+    });
+
+  // One quick retry, then the fallback model. Never retry once text has been shown (it would repeat).
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await run(CHAT_MODEL);
+    } catch (e) {
+      if (emitted || !transient(e)) throw e;
+      console.warn(`[agent] ${CHAT_MODEL} failed (${String((e as Error)?.message ?? e).slice(0, 120)})`);
+      if (attempt === 0) await sleep(800);
+    }
+  }
+  if (FALLBACK_MODEL && FALLBACK_MODEL !== CHAT_MODEL) {
+    console.warn(`[agent] answering with the fallback model ${FALLBACK_MODEL}`);
+    return run(FALLBACK_MODEL);
+  }
+  return run(CHAT_MODEL);
 };
 
 /** Turns the conversation into up to three standalone search queries in the site's own terms. Search only; it never answers. */
@@ -44,20 +97,26 @@ export const geminiRewrite: QueryRewriter = async (messages) => {
     .slice(-6)
     .map((m) => `${m.role === "user" ? "Visitor" : "Assistant"}: ${m.content.slice(0, 600)}`)
     .join("\n");
-  const res = await ai.models.generateContent({
-    model: REWRITE_MODEL,
-    contents: [{ role: "user", parts: [{ text: convo }] }],
-    config: {
-      systemInstruction: REWRITE_INSTRUCTION,
-      temperature: 0,
-      responseMimeType: "application/json",
-      responseJsonSchema: {
-        type: "object",
-        properties: { queries: { type: "array", items: { type: "string" } } },
-        required: ["queries"],
-      },
-    },
-  });
+  const res = await withThinking(
+    REWRITE_MODEL,
+    (thinkingConfig) =>
+      ai.models.generateContent({
+        model: REWRITE_MODEL,
+        contents: [{ role: "user", parts: [{ text: convo }] }],
+        config: {
+          systemInstruction: REWRITE_INSTRUCTION,
+          temperature: 0,
+          responseMimeType: "application/json",
+          responseJsonSchema: {
+            type: "object",
+            properties: { queries: { type: "array", items: { type: "string" } } },
+            required: ["queries"],
+          },
+          ...(thinkingConfig ? { thinkingConfig } : {}),
+        },
+      }),
+    "minimal",
+  );
   const parsed = JSON.parse(res.text ?? "{}");
   const qs = (Array.isArray(parsed.queries) ? parsed.queries : [parsed.query])
     .map((q: unknown) => String(q ?? "").trim().slice(0, 300))
@@ -87,18 +146,33 @@ export function retrievalQuery(messages: ChatMessage[]): string {
 function sourceLink(hit: Hit): CitedSource {
   const c = hit.chunk;
   const url = c.format === "pdf" && c.page && c.page > 1 ? `${c.url}#page=${c.page}` : c.url;
-  return { title: c.title, url, page: c.format === "pdf" ? c.page : undefined, sourceId: c.sourceId };
+  const title = c.sourceId === "program-directory" ? c.title.replace(/ \(program directory\)$/, "") : c.title;
+  return { title, url, page: c.format === "pdf" ? c.page : undefined, sourceId: c.sourceId };
+}
+
+/** The year a passage dates from: the date printed on it, else a /2021/ folder in its address. */
+export function passageYear(h: Hit, corpus?: Corpus): number | undefined {
+  const date = h.chunk.date ?? corpus?.sourcesById.get(h.chunk.sourceId)?.pageLastUpdated;
+  const fromDate = date?.match(/\b(19|20)\d{2}\b/)?.[0];
+  if (fromDate) return Number(fromDate);
+  const fromUrl = h.chunk.url.match(/\/((?:19|20)\d{2})\//)?.[1];
+  return fromUrl ? Number(fromUrl) : undefined;
 }
 
 export function formatExcerpts(corpus: Corpus | undefined, hits: Hit[]): string {
+  const years = hits.map((h) => passageYear(h, corpus));
+  const newest = Math.max(0, ...years.filter((y): y is number => y !== undefined));
   return hits
     .map((h, i) => {
       const c = h.chunk;
       const date = c.date ?? corpus?.sourcesById.get(c.sourceId)?.pageLastUpdated;
-      const where = c.format === "pdf" ? `PDF, page ${c.page ?? 1}` : "web page";
-      const dated = date ? `; date printed on it: ${date}` : "";
+      const directory = c.sourceId === "program-directory";
+      const where = directory ? "program directory" : c.format === "pdf" ? `PDF, page ${c.page ?? 1}` : "web page";
+      const dated = date && !directory ? `; date printed on it: ${date}` : "";
+      const y = years[i];
+      const older = y !== undefined && newest - y >= 2 ? `\nOLDER DOCUMENT (${y}): newer excerpts in this set win for contacts, addresses, ways to submit and deadlines.` : "";
       const heading = c.heading ? `\nSection: ${c.heading}` : "";
-      return `[E${i + 1}] ${c.title} (${where}${dated})\nLink: ${c.url}${heading}\n${c.text}`;
+      return `[E${i + 1}] ${c.title} (${where}${dated})\nLink: ${c.url}${heading}${older}\n${c.text}`;
     })
     .join("\n\n---\n\n");
 }
@@ -130,6 +204,15 @@ const FIXED_REFERRALS: CitedSource[] = [
   { title: "Regional board map", url: REGIONAL_MAP, sourceId: "referral" },
 ];
 
+export interface Timings {
+  rewriteMs?: number;
+  feeDrillMs?: number;
+  searchMs?: number;
+  firstTextMs?: number;
+  answerMs?: number;
+  totalMs?: number;
+}
+
 export interface AnswerOptions {
   corpus?: Corpus;
   model?: ModelCall;
@@ -138,8 +221,14 @@ export interface AnswerOptions {
   rewrite?: QueryRewriter | false;
   /** Full-site index search; defaults to Upstash Vector when it is configured. Pass false to skip it. */
   vectorSearch?: VectorSearch | false;
+  /** Program directory cards (where to apply, who to contact) alongside the search results; default true. */
+  programCards?: boolean;
   today?: string;
   k?: number;
+  /** Streaming: called with each new piece of answer text as the model writes it. */
+  onDelta?: (text: string) => void;
+  /** Progress for the chat ("searching", "writing"). */
+  onStage?: (stage: "searching" | "writing") => void;
 }
 
 export const geminiEmbedQuery = async (q: string): Promise<Float32Array | undefined> => {
@@ -200,42 +289,67 @@ export interface SearchResult {
   fullSiteError?: string;
   snapshot?: Hit[];
   hits: Hit[];
+  timings: Timings;
 }
 
-/** Search both stores with the visitor's words, the rewritten queries and the site's own vocabulary. */
+/**
+ * Search both stores with the visitor's words, the site's own vocabulary and the rewritten queries.
+ * The first search starts right away, while the small model rewrites the question; the rewritten queries
+ * are then searched too, so the rewrite no longer has to finish before any search can begin.
+ */
 export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { corpus?: Corpus } = {}): Promise<SearchResult> {
+  const t0 = performance.now();
   const corpus = opts.corpus;
   const base = retrievalQuery(convo);
-  let rewritten: string[] | undefined;
-  if (opts.rewrite !== false) {
-    try {
-      rewritten = await (opts.rewrite ?? geminiRewrite)(convo);
-    } catch (e) {
-      console.warn("[agent] query rewrite failed, searching with the visitor's words:", String(e).slice(0, 200));
-    }
-  }
   const official = officialTermsQuery(convo.filter((m) => m.role === "user").pop()?.content ?? base);
-  const queries = [...new Set([base, ...(rewritten ?? []), ...(official ? [official] : [])])];
+  const first = [...new Set([base, ...(official ? [official] : [])])];
+  const timings: Timings = {};
+  const out: SearchResult = { queries: first, hits: [], timings };
 
-  const out: SearchResult = { queries, hits: [] };
   const search = opts.vectorSearch === false ? undefined : opts.vectorSearch ?? (vectorConfigured() ? upstashSearch : undefined);
-  const [snapshot, fullSite] = await Promise.all([
-    corpus
-      ? (async () => {
-          const queryVector = corpus.vectors ? await (opts.embedQuery ?? geminiEmbedQuery)(rewritten?.[0] ?? base) : undefined;
-          return retrieve(corpus, queries, { k: 40, perSource: 3, queryVector });
-        })()
-      : undefined,
+  const errors: string[] = [];
+  const full = (qs: string[], recent: boolean) =>
     search
-      ? search(queries, 20).catch((e) => {
-          out.fullSiteError = String((e as Error)?.message ?? e).slice(0, 300);
-          console.warn("[agent] full-site search failed, using the snapshot only:", out.fullSiteError);
+      ? search(qs, 20, { recent, timeoutMs: SEARCH_TIMEOUT_MS }).catch((e) => {
+          errors.push(String((e as Error)?.message ?? e).slice(0, 300));
           return undefined;
         })
-      : undefined,
-  ]);
+      : Promise.resolve(undefined);
+
+  const fullA = full(first, true);
+  let rewritten: string[] | undefined;
+  if (opts.rewrite !== false) {
+    const r0 = performance.now();
+    rewritten = await withTimeout(
+      (opts.rewrite ?? geminiRewrite)(convo).catch((e) => {
+        console.warn("[agent] query rewrite failed, searching with the visitor's words:", String(e).slice(0, 200));
+        return undefined;
+      }),
+      REWRITE_TIMEOUT_MS,
+      undefined,
+    );
+    timings.rewriteMs = Math.round(performance.now() - r0);
+  }
+  const extra = (rewritten ?? []).filter((q) => !first.includes(q));
+  const fullB = extra.length ? full(extra, false) : Promise.resolve(undefined);
+  out.queries = [...first, ...extra];
+
+  // the snapshot is searched on this machine while the full-site queries are in flight
+  let snapshot: Hit[] | undefined;
+  if (corpus) {
+    const queryVector = corpus.vectors ? await (opts.embedQuery ?? geminiEmbedQuery)(rewritten?.[0] ?? base) : undefined;
+    snapshot = retrieve(corpus, out.queries, { k: 40, perSource: 3, queryVector });
+  }
+  const [a, b] = await Promise.all([fullA, fullB]);
+  const fullLists = [a, b].filter((x): x is Hit[] => Boolean(x));
+  const fullSite = fullLists.length ? mergeHits(fullLists, 40, 6) : undefined;
+  if (search && !fullSite && errors.length) {
+    out.fullSiteError = errors[0];
+    console.warn("[agent] full-site search failed, using the snapshot only:", out.fullSiteError);
+  }
   out.snapshot = snapshot;
   out.fullSite = fullSite;
+
   const lists: Hit[][] = [];
   const weights: number[] = [];
   if (fullSite) {
@@ -246,17 +360,69 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
     lists.push(snapshot);
     weights.push(fullSite ? SNAPSHOT_WEIGHT : 1);
   }
-  out.hits = mergeHits(lists, opts.k ?? EXCERPTS, 3, weights);
+  let hits = mergeHits(lists, opts.k ?? EXCERPTS, 3, weights);
+
+  // Fee questions: a fee schedule is one long table, and the row asked about can rank far below the table's
+  // other rows. When a fee schedule is among the top results, search inside it for the best rows.
+  const lastQ = convo.filter((m) => m.role === "user").pop()?.content ?? "";
+  if (search && FEE_QUESTION.test(lastQ)) {
+    const feeDocs = [...new Set(hits.slice(0, 8).map((h) => h.chunk.url.split("#")[0]))].filter((u) => FEE_DOC.test(u)).slice(0, 2);
+    if (feeDocs.length) {
+      const d0 = performance.now();
+      const inDoc = await Promise.all(
+        feeDocs.map((u) =>
+          search([official ?? base, ...extra.slice(0, 1)], 3, { filter: `url = '${u.replace(/'/g, "\\'")}'`, timeoutMs: 2500 }).catch(() => []),
+        ),
+      );
+      const rows = inDoc.flat().filter((h) => !hits.some((x) => passageKey(x) === passageKey(h)));
+      if (rows.length) hits = mergeHits([rows.slice(0, 4), hits], opts.k ?? EXCERPTS, 4, [1, 1]);
+      timings.feeDrillMs = Math.round(performance.now() - d0);
+    }
+  }
+  out.hits = hits;
+  timings.searchMs = Math.round(performance.now() - t0);
+  return out;
+}
+
+/** Questions about how much something costs, and files that look like fee schedules. */
+export const FEE_QUESTION = /\b(fees?|costs?|how much|price|charge[sd]?|pay)\b/i;
+export const FEE_DOC = /fee/i;
+
+const STATUSES: AnswerStatus[] = ["answered", "not_found", "clarify", "out_of_scope"];
+
+/** Short, clean strings from a model list (follow-up questions or answer choices). */
+export function cleanList(v: unknown, max: number, maxLen = 90): string[] {
+  if (!Array.isArray(v)) return [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const x of v) {
+    const s = String(x ?? "")
+      .replace(/\[E\d+\]/g, "")
+      .replace(URL_RE, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!s || s.length > maxLen || seen.has(s.toLowerCase())) continue;
+    seen.add(s.toLowerCase());
+    out.push(s);
+    if (out.length >= max) break;
+  }
   return out;
 }
 
 export async function answerQuestion(messages: ChatMessage[], opts: AnswerOptions = {}): Promise<AgentAnswer> {
+  const t0 = performance.now();
   const corpus = opts.corpus ?? (corpusAvailable() ? loadCorpus() : undefined);
   const model = opts.model ?? geminiCall;
   const convo = messages.slice(-MAX_TURNS);
   const question = convo[convo.length - 1]?.content?.trim() ?? "";
 
-  const { hits, queries } = await searchAll(convo, { ...opts, corpus });
+  opts.onStage?.("searching");
+  const { hits, queries, timings } = await searchAll(convo, { ...opts, corpus });
+
+  // where to apply and who to contact, for the programs this conversation is about
+  const userTurns = convo.filter((m) => m.role === "user").map((m) => m.content);
+  const cards = opts.programCards === false ? [] : matchPrograms(userTurns, hits).map(cardHit);
+  const excerpts = [...hits, ...cards];
 
   const contents: { role: "user" | "model"; text: string }[] = convo.slice(0, -1).map((m) => ({
     role: m.role === "user" ? "user" : "model",
@@ -264,20 +430,38 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   }));
   contents.push({
     role: "user",
-    text: `EXCERPTS (the only material you may use):\n\n${hits.length ? formatExcerpts(corpus, hits) : "(none found)"}\n\nVISITOR'S QUESTION: ${question}`,
+    text: `EXCERPTS (the only material you may use):\n\n${excerpts.length ? formatExcerpts(corpus, excerpts) : "(none found)"}\n\nVISITOR'S QUESTION: ${question}`,
   });
 
-  const raw = await model(systemInstruction(opts.today ?? todayPacific()), contents);
-  let parsed: { status?: string; answer?: string; citations?: unknown };
+  opts.onStage?.("writing");
+  const g0 = performance.now();
+  let onText: ((piece: string) => void) | undefined;
+  if (opts.onDelta) {
+    const stream = new AnswerStream();
+    const onDelta = opts.onDelta;
+    onText = (piece) => {
+      const add = stream.push(piece);
+      if (!add) return;
+      timings.firstTextMs ??= Math.round(performance.now() - t0);
+      onDelta(add);
+    };
+  }
+  const raw = await model(systemInstruction(opts.today ?? todayPacific()), contents, onText);
+  timings.answerMs = Math.round(performance.now() - g0);
+
+  let parsed: { status?: string; answer?: string; citations?: unknown; follow_ups?: unknown; options?: unknown };
   try {
     parsed = JSON.parse(raw.text);
   } catch {
     const m = raw.text.match(/\{[\s\S]*\}/);
-    parsed = m ? JSON.parse(m[0]) : { status: "not_found", answer: handoffText(), citations: [] };
+    try {
+      parsed = m ? JSON.parse(m[0]) : { status: "not_found", answer: handoffText(), citations: [] };
+    } catch {
+      parsed = { status: "not_found", answer: handoffText(), citations: [] };
+    }
   }
 
-  const statuses: AnswerStatus[] = ["answered", "not_found", "clarify", "out_of_scope"];
-  let status: AnswerStatus = statuses.includes(parsed.status as AnswerStatus) ? (parsed.status as AnswerStatus) : "not_found";
+  let status: AnswerStatus = STATUSES.includes(parsed.status as AnswerStatus) ? (parsed.status as AnswerStatus) : "not_found";
   let answer = String(parsed.answer ?? "").trim();
   const rawCitations = Array.isArray(parsed.citations) ? parsed.citations.map(String) : [];
 
@@ -286,7 +470,7 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   const seen = new Set<string>();
   for (const id of rawCitations) {
     const n = Number(String(id).replace(/[^0-9]/g, ""));
-    const hit = hits[n - 1];
+    const hit = excerpts[n - 1];
     if (!hit) continue;
     const s = sourceLink(hit);
     if (seen.has(s.url)) continue;
@@ -308,27 +492,34 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   }
 
   const allowed = new Set<string>([CONTACT_PAGE, REGIONAL_MAP]);
-  for (const u of [...(corpus?.meta.sources.map((s) => s.url) ?? []), ...hits.map((h) => h.chunk.url)]) {
+  for (const u of [...(corpus?.meta.sources.map((s) => s.url) ?? []), ...excerpts.map((h) => h.chunk.url)]) {
     allowed.add(u);
     allowed.add(u.replace(/\/$/, ""));
   }
-  const stripped = stripUnknownUrls(answer.replace(/\[E\d+\]/g, "").trim(), allowed);
+  const stripped = stripUnknownUrls(answer.replace(/\s?\[E\d+(?:\s*,\s*E?\d+)*\]/g, "").trim(), allowed);
   answer = stripped.text;
   if (stripped.removed.length) guardrail = [guardrail, `removed-urls:${stripped.removed.length}`].filter(Boolean).join(",");
 
   const sources =
     (status === "not_found" || status === "out_of_scope") && cited.length === 0 ? FIXED_REFERRALS : cited;
+  const options = status === "clarify" ? cleanList(parsed.options, 4, 60) : [];
+  const followUps = status === "clarify" || guardrail === "answered-without-citation" ? [] : cleanList(parsed.follow_ups, 3);
+  timings.totalMs = Math.round(performance.now() - t0);
 
   return {
     status,
     answer,
     sources,
+    followUps,
+    options,
     debug: {
       model: raw.model,
       searchQuery: queries.join(" | "),
-      retrieved: hits.map((h) => ({ chunkId: h.chunk.id, sourceId: h.chunk.sourceId, title: h.chunk.title, score: h.score })),
+      retrieved: excerpts.map((h) => ({ chunkId: h.chunk.id, sourceId: h.chunk.sourceId, title: h.chunk.title, score: h.score })),
       rawCitations,
       guardrail,
+      programCards: cards.map((c) => c.chunk.id),
+      timings,
     },
   };
 }

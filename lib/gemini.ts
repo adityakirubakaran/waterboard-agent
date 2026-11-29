@@ -1,4 +1,4 @@
-import { GoogleGenAI } from "@google/genai";
+import { GoogleGenAI, type ThinkingConfig } from "@google/genai";
 
 /**
  * Gemini access. The model is called with no tools at all (no Google Search grounding, no URL context,
@@ -52,7 +52,7 @@ export function describeGeminiError(e: unknown): { status: number; message: stri
 }
 
 /** Retry on rate limits and transient server errors with exponential backoff. Key and billing errors are not retried. */
-export async function withRetry<T>(fn: () => Promise<T>, label: string, tries = 5): Promise<T> {
+export async function withRetry<T>(fn: () => Promise<T>, label: string, tries = 5, maxWaitMs = 30000): Promise<T> {
   let last: unknown;
   for (let i = 0; i < tries; i++) {
     try {
@@ -64,7 +64,7 @@ export async function withRetry<T>(fn: () => Promise<T>, label: string, tries = 
       const retryable =
         st !== undefined ? [429, 500, 502, 503, 504].includes(st) : /fetch failed|ECONNRESET|ETIMEDOUT|timed out|socket hang up/i.test(msg);
       if (!retryable || i === tries - 1) break;
-      const wait = Math.min(30000, 1500 * 2 ** i) + Math.random() * 500;
+      const wait = Math.min(maxWaitMs, 1500 * 2 ** i) + Math.random() * 500;
       console.warn(`[gemini] ${label} failed (${msg.slice(0, 120)}); retrying in ${Math.round(wait)}ms`);
       await sleep(wait);
     }
@@ -83,4 +83,68 @@ export async function embedTexts(
     "embed",
   );
   return (r.embeddings ?? []).map((e) => e.values ?? []);
+}
+
+/**
+ * How much the model "thinks" before answering. Thinking is the slowest part of a reply, and the answer step
+ * mostly reads and quotes excerpts, so it runs low by default. GEMINI_THINKING: minimal | low | medium | high | default.
+ * Newer models take a thinking level, older ones (2.5) a token budget; the first form a model refuses is not tried again.
+ */
+export type ThinkingStyle = "level" | "budget" | "none";
+
+export function thinkingSetting(): string {
+  return (process.env.GEMINI_THINKING ?? "low").trim().toLowerCase();
+}
+
+const BUDGET: Record<string, number> = { minimal: 0, low: 512, medium: 2048, high: -1 };
+
+export function thinkingConfig(style: ThinkingStyle, setting = thinkingSetting()): ThinkingConfig | undefined {
+  if (setting === "default" || style === "none") return undefined;
+  if (style === "level") return { thinkingLevel: setting.toUpperCase() as ThinkingConfig["thinkingLevel"] };
+  return { thinkingBudget: BUDGET[setting] ?? 512 };
+}
+
+const learned = new Map<string, ThinkingStyle>();
+
+function stylesFor(model: string): ThinkingStyle[] {
+  const known = learned.get(model);
+  if (known) return [known];
+  return /(^|-)2\.[05]\b|gemini-2/.test(model) ? ["budget", "none"] : ["level", "budget", "none"];
+}
+
+/** True when the API refused the thinking settings (not the request as a whole). */
+export function thinkingRefused(e: unknown): boolean {
+  const msg = String((e as Error)?.message ?? e);
+  return errorStatus(e) === 400 && /think/i.test(msg);
+}
+
+/** Run a model call with the lowest thinking setting the model accepts, remembering what worked. */
+export async function withThinking<T>(
+  model: string,
+  call: (cfg: ThinkingConfig | undefined) => Promise<T>,
+  setting = thinkingSetting(),
+): Promise<T> {
+  const styles = stylesFor(model);
+  let last: unknown;
+  for (const style of styles) {
+    try {
+      const out = await call(thinkingConfig(style, setting));
+      learned.set(model, style);
+      return out;
+    } catch (e) {
+      last = e;
+      if (!thinkingRefused(e)) throw e;
+      console.warn(`[gemini] ${model} refused thinking style "${style}"; trying the next one`);
+    }
+  }
+  throw last;
+}
+
+/** Resolve after `ms` with `fallback`, unless `p` settles first. The slow call keeps running but is ignored. */
+export function withTimeout<T>(p: Promise<T>, ms: number, fallback: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const t = new Promise<T>((resolve) => {
+    timer = setTimeout(() => resolve(fallback), ms);
+  });
+  return Promise.race([p.catch(() => fallback), t]).finally(() => clearTimeout(timer));
 }
