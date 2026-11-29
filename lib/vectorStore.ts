@@ -68,10 +68,12 @@ export function fromVectorData(data: string): string {
 export interface VectorSearchOptions {
   /** Also run one search limited to this year's and last year's files (default true). */
   recent?: boolean;
-  /** Give up on any single query after this long and use the others (default 4 s). */
+  /** Give up on any single query after this long and use the others (default 8 s). */
   timeoutMs?: number;
   /** Metadata filter applied to every query (for example one file: url = '...'). */
   filter?: string;
+  /** Filled in with how long each query took (ms; -1 = timed out), for the timing report. */
+  stats?: { plainMs: number[]; recentMs?: number };
 }
 
 export type VectorSearch = (queries: string[], topK: number, opts?: VectorSearchOptions) => Promise<Hit[]>;
@@ -124,21 +126,35 @@ export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
  */
 export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
   const index = vectorIndex();
-  const timeoutMs = opts.timeoutMs ?? 4000;
-  const ask = (q: string, filter?: string): Promise<QueryResult[] | undefined> => {
+  const timeoutMs = opts.timeoutMs ?? 8000;
+  const ask = (q: string, filter?: string, record?: (ms: number) => void): Promise<QueryResult[] | undefined> => {
+    const q0 = performance.now();
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => resolve(undefined), timeoutMs);
+      timer = setTimeout(() => {
+        record?.(-1);
+        resolve(undefined);
+      }, timeoutMs);
     });
     const run = index
       .query({ data: q.slice(0, 2000), topK: filter ? 10 : topK, includeMetadata: true, includeData: true, filter })
-      .then((r) => r as QueryResult[]);
+      .then((r) => {
+        record?.(Math.round(performance.now() - q0));
+        return r as QueryResult[];
+      });
     return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
   };
+  const stats = opts.stats;
+  let recorded = false;
+  const plainRec = (ms: number) => stats?.plainMs.push(ms);
+  const recentRec = (ms: number) => {
+    if (stats && !recorded) stats.recentMs = ms;
+    recorded = true;
+  };
   const settled = await Promise.allSettled([
-    ...queries.map((q) => (opts.filter ? ask(q, opts.filter).then((r) => r?.slice(0, topK)) : ask(q))),
+    ...queries.map((q) => (opts.filter ? ask(q, opts.filter, plainRec).then((r) => r?.slice(0, topK)) : ask(q, undefined, plainRec))),
     // one more search limited to recent files; if the filter is refused or slow, the others still count
-    ...(opts.recent === false || opts.filter ? [] : [ask(queries[1] ?? queries[0], recentFilter())]),
+    ...(opts.recent === false || opts.filter ? [] : [ask(queries[1] ?? queries[0], recentFilter(), recentRec)]),
   ]);
   const lists = settled.flatMap((s) => (s.status === "fulfilled" && s.value ? [s.value] : []));
   if (!lists.length) {

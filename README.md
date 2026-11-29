@@ -50,7 +50,7 @@ Answers used to take 10 to 40 seconds: the rewrite step finished before any sear
 full thinking, and the chat showed nothing until the whole reply was done. Now:
 
 - The first full-site search starts right away; the rewrite runs alongside it and is dropped if it takes over 2.5 s.
-- Each full-site query is cut off after 4 s and the others are used (`SEARCH_TIMEOUT_MS`).
+- Each full-site query is cut off after 8 s and the others are used (`SEARCH_TIMEOUT_MS`). A 4 s limit was tried and lost pages several tests depend on.
 - The answer model runs with low thinking (`GEMINI_THINKING`: minimal, low, medium, high or default). Models that take a
   thinking level and models that take a token budget are both handled.
 - The answer streams into the chat word by word (`stream: true` on `/api/chat`; lines of JSON).

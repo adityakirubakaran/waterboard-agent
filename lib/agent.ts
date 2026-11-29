@@ -12,7 +12,8 @@ export const MAX_TURNS = 12;
 
 /** Time limits (ms). A slow step is cut short and the answer goes ahead with what is already in hand. */
 export const REWRITE_TIMEOUT_MS = Number(process.env.REWRITE_TIMEOUT_MS ?? 2500);
-export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 4000);
+// Under load a full-site query can take 4 to 6 s; cutting it at 4 s lost the pages several tests depend on.
+export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 8000);
 
 /** Model used when the main model is busy or down, so the visitor still gets an answer. */
 export const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL ?? REWRITE_MODEL;
@@ -206,6 +207,11 @@ const FIXED_REFERRALS: CitedSource[] = [
 
 export interface Timings {
   rewriteMs?: number;
+  fullAMs?: number;
+  fullBMs?: number;
+  /** Each full-site query's time in ms (-1 = cut off), and the recent-files query's. */
+  queryMs?: number[];
+  recentMs?: number;
   feeDrillMs?: number;
   searchMs?: number;
   firstTextMs?: number;
@@ -308,15 +314,41 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
 
   const search = opts.vectorSearch === false ? undefined : opts.vectorSearch ?? (vectorConfigured() ? upstashSearch : undefined);
   const errors: string[] = [];
+  const stats = { plainMs: [] as number[], recentMs: undefined as number | undefined };
   const full = (qs: string[], recent: boolean) =>
     search
-      ? search(qs, 20, { recent, timeoutMs: SEARCH_TIMEOUT_MS }).catch((e) => {
+      ? search(qs, 20, { recent, timeoutMs: SEARCH_TIMEOUT_MS, stats }).catch((e) => {
           errors.push(String((e as Error)?.message ?? e).slice(0, 300));
           return undefined;
         })
       : Promise.resolve(undefined);
 
-  const fullA = full(first, true);
+  const a0 = performance.now();
+  const fullA = full(first, true).then((r) => {
+    timings.fullAMs = Math.round(performance.now() - a0);
+    return r;
+  });
+
+  // Fee questions: a fee schedule is one long table, and the row asked about can rank far below the table's
+  // other rows. When the first search turns up a fee schedule, search inside it for the best rows, while the
+  // rest of the search is still running.
+  const lastQ = convo.filter((m) => m.role === "user").pop()?.content ?? "";
+  const drill: Promise<Hit[]> =
+    search && FEE_QUESTION.test(lastQ)
+      ? fullA.then(async (a) => {
+          const feeDocs = [...new Set((a ?? []).slice(0, 8).map((h) => h.chunk.url.split("#")[0]))].filter((u) => FEE_DOC.test(u)).slice(0, 2);
+          if (!feeDocs.length) return [];
+          const d0 = performance.now();
+          const inDoc = await Promise.all(
+            feeDocs.map((u) =>
+              search([official ?? base], 3, { filter: `url = '${u.replace(/'/g, "\\'")}'`, timeoutMs: 5000 }).catch(() => [] as Hit[]),
+            ),
+          );
+          timings.feeDrillMs = Math.round(performance.now() - d0);
+          return inDoc.flat();
+        })
+      : Promise.resolve([]);
+
   let rewritten: string[] | undefined;
   if (opts.rewrite !== false) {
     const r0 = performance.now();
@@ -331,7 +363,13 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
     timings.rewriteMs = Math.round(performance.now() - r0);
   }
   const extra = (rewritten ?? []).filter((q) => !first.includes(q));
-  const fullB = extra.length ? full(extra, false) : Promise.resolve(undefined);
+  const b0 = performance.now();
+  const fullB = extra.length
+    ? full(extra, false).then((r) => {
+        timings.fullBMs = Math.round(performance.now() - b0);
+        return r;
+      })
+    : Promise.resolve(undefined);
   out.queries = [...first, ...extra];
 
   // the snapshot is searched on this machine while the full-site queries are in flight
@@ -362,24 +400,11 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
   }
   let hits = mergeHits(lists, opts.k ?? EXCERPTS, 3, weights);
 
-  // Fee questions: a fee schedule is one long table, and the row asked about can rank far below the table's
-  // other rows. When a fee schedule is among the top results, search inside it for the best rows.
-  const lastQ = convo.filter((m) => m.role === "user").pop()?.content ?? "";
-  if (search && FEE_QUESTION.test(lastQ)) {
-    const feeDocs = [...new Set(hits.slice(0, 8).map((h) => h.chunk.url.split("#")[0]))].filter((u) => FEE_DOC.test(u)).slice(0, 2);
-    if (feeDocs.length) {
-      const d0 = performance.now();
-      const inDoc = await Promise.all(
-        feeDocs.map((u) =>
-          search([official ?? base, ...extra.slice(0, 1)], 3, { filter: `url = '${u.replace(/'/g, "\\'")}'`, timeoutMs: 2500 }).catch(() => []),
-        ),
-      );
-      const rows = inDoc.flat().filter((h) => !hits.some((x) => passageKey(x) === passageKey(h)));
-      if (rows.length) hits = mergeHits([rows.slice(0, 4), hits], opts.k ?? EXCERPTS, 4, [1, 1]);
-      timings.feeDrillMs = Math.round(performance.now() - d0);
-    }
-  }
+  const rows = (await drill).filter((h) => !hits.some((x) => passageKey(x) === passageKey(h)));
+  if (rows.length) hits = mergeHits([rows.slice(0, 4), hits], opts.k ?? EXCERPTS, 4, [1, 1]);
   out.hits = hits;
+  if (stats.plainMs.length) timings.queryMs = stats.plainMs;
+  if (stats.recentMs !== undefined) timings.recentMs = stats.recentMs;
   timings.searchMs = Math.round(performance.now() - t0);
   return out;
 }
