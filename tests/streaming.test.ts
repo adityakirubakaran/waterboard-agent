@@ -222,15 +222,20 @@ test("full-site search uses the hybrid result when it is quick and the dense one
       return [row(hybrid ? "hybrid" : "dense")];
     }) as never,
   });
-  const quick = await upstashSearch(["q"], 5, { recent: false, index: fake(100, 20) });
+  const quick = await upstashSearch(["q"], 5, { recent: false, mode: "auto", index: fake(100, 20) });
   assert.equal(quick[0].chunk.id, "hybrid");
   const stats = { plainMs: [] as number[] } as { plainMs: number[]; sparseWins?: number };
   const t0 = Date.now();
-  const slow = await upstashSearch(["q"], 5, { recent: false, index: fake(10_000, 20), stats });
+  const slow = await upstashSearch(["q"], 5, { recent: false, mode: "auto", index: fake(10_000, 20), stats });
   assert.equal(slow[0].chunk.id, "dense");
   assert.ok(Date.now() - t0 < 2500, "did not wait for the slow hybrid query");
   assert.equal(stats.sparseWins, 1);
   const failing = { query: (async (req: { queryMode?: string }) => { if (req.queryMode === "HYBRID") throw new Error("boom"); await new Promise((r) => setTimeout(r, 30)); return [row("dense")]; }) as never };
-  const r = await upstashSearch(["q"], 5, { recent: false, index: failing });
+  const r = await upstashSearch(["q"], 5, { recent: false, mode: "auto", index: failing });
   assert.equal(r[0].chunk.id, "dense");
+  // the default sends dense queries only
+  const modes: string[] = [];
+  const spy = { query: (async (req: { queryMode?: string }) => { modes.push(String(req.queryMode)); return [row("dense")]; }) as never };
+  await upstashSearch(["q", "q2"], 5, { index: spy });
+  assert.deepEqual([...new Set(modes)], ["DENSE"]);
 });

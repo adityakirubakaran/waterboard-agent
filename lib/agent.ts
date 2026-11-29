@@ -13,7 +13,7 @@ export const MAX_TURNS = 12;
 /** Time limits (ms). A slow step is cut short and the answer goes ahead with what is already in hand. */
 export const REWRITE_TIMEOUT_MS = Number(process.env.REWRITE_TIMEOUT_MS ?? 2500);
 // The full-site index's keyword part can take up to 17 s (see QUERY_MODE in lib/vectorStore.ts), so queries
-// fall back to dense-only results after 1.2 s; after this long the answer goes ahead with whatever is back.
+// go dense-only; after this long the answer goes ahead with whatever is back.
 export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 4500);
 
 /** Model used when the main model is busy or down, so the visitor still gets an answer. */

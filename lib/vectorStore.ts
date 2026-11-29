@@ -72,6 +72,8 @@ export interface VectorSearchOptions {
   timeoutMs?: number;
   /** Metadata filter applied to every query (for example one file: url = '...'). */
   filter?: string;
+  /** Search mode for this call (default QUERY_MODE). */
+  mode?: FullSiteMode;
   /** For tests: a stand-in for the Upstash index. */
   index?: Pick<Index<VectorMeta>, "query">;
   /** Filled in with how long each query took (ms; -1 = timed out), for the timing report. */
@@ -92,17 +94,18 @@ export function recentFilter(now = new Date()): string {
 type QueryResult = { id: string | number; data?: string; metadata?: VectorMeta };
 
 /**
- * How the full-site index is queried. Timed on 11/28/2026 (/api/search?probe=1): the dense part always answers
- * in about 0.2 s, while the keyword (sparse) part, and so a hybrid query, took anywhere from 0.05 s to 17 s
- * depending on how common the question's words are ("state water board" is in most of the 1.25M passages).
- *   auto (default): send the hybrid query and a dense-only query together; use the hybrid result if it is back
- *     within HYBRID_GRACE_MS, otherwise the dense one. Keyword matching also comes from the snapshot (BM25).
- *   dense | hybrid | sparse: that mode only.
+ * How the full-site index is queried. Timed on 11/28/2026 (/api/search?probe=1): the dense part answers in
+ * about 0.2 s, while the keyword (sparse) part, and so a hybrid query, took 0.05 s to 17 s depending on how
+ * common the question's words are ("state water board" is in most of the 1.25M passages). Worse, slow hybrid
+ * queries held up the dense queries sent after them, so even "auto" often waited out the time limit.
+ *   dense (default): dense only. Keyword matching comes from the saved snapshot, searched with BM25 here.
+ *   auto: hybrid and dense together, hybrid if back within HYBRID_GRACE_MS, else dense.
+ *   hybrid | sparse: that mode only.
  */
 export type FullSiteMode = "auto" | "dense" | "hybrid" | "sparse";
 export const QUERY_MODE: FullSiteMode = (["auto", "dense", "hybrid", "sparse"] as const).find(
-  (m) => m === (process.env.FULL_SITE_QUERY_MODE ?? "auto").trim().toLowerCase(),
-) ?? "auto";
+  (m) => m === (process.env.FULL_SITE_QUERY_MODE ?? "dense").trim().toLowerCase(),
+) ?? "dense";
 export const HYBRID_GRACE_MS = Number(process.env.HYBRID_GRACE_MS ?? 1200);
 
 /**
@@ -169,6 +172,7 @@ export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
  */
 export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
   const index = opts.index ?? vectorIndex();
+  const fullMode = opts.mode ?? QUERY_MODE;
   const timeoutMs = opts.timeoutMs ?? 4500;
   /**
    * One query (see QUERY_MODE). Resolves undefined when nothing usable is back within the time limit, and
@@ -213,8 +217,8 @@ export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
           });
       };
       const timer = setTimeout(() => finish(denseResult, true), timeoutMs);
-      if (QUERY_MODE !== "auto") {
-        const mode = { dense: QueryMode.DENSE, hybrid: QueryMode.HYBRID, sparse: QueryMode.SPARSE }[QUERY_MODE];
+      if (fullMode !== "auto") {
+        const mode = { dense: QueryMode.DENSE, hybrid: QueryMode.HYBRID, sparse: QueryMode.SPARSE }[fullMode];
         void send(mode).then((r) => r && finish(r, mode === QueryMode.DENSE));
         return;
       }
