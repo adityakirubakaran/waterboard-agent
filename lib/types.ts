@@ -75,6 +75,6 @@ export interface AgentAnswer {
     rawCitations?: string[];
     guardrail?: string;
     programCards?: string[];
-    timings?: { rewriteMs?: number; fullAMs?: number; fullBMs?: number; queryMs?: number[]; recentMs?: number; feeDrillMs?: number; searchMs?: number; firstTextMs?: number; answerMs?: number; totalMs?: number };
+    timings?: { rewriteMs?: number; fullAMs?: number; fullBMs?: number; queryMs?: number[]; recentMs?: number; sparseWins?: number; feeDrillMs?: number; searchMs?: number; firstTextMs?: number; answerMs?: number; totalMs?: number };
   };
 }

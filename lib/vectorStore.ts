@@ -4,7 +4,7 @@
  * plain text. The app uses it when UPSTASH_VECTOR_REST_URL and UPSTASH_VECTOR_REST_TOKEN are set.
  */
 import crypto from "node:crypto";
-import { Index } from "@upstash/vector";
+import { Index, QueryMode } from "@upstash/vector";
 import type { Hit } from "./retrieval";
 import type { Chunk } from "./types";
 
@@ -68,12 +68,12 @@ export function fromVectorData(data: string): string {
 export interface VectorSearchOptions {
   /** Also run one search limited to this year's and last year's files (default true). */
   recent?: boolean;
-  /** Give up on any single query after this long and use the others (default 8 s). */
+  /** Give up on any single query after this long and use the others (default 4.5 s). */
   timeoutMs?: number;
   /** Metadata filter applied to every query (for example one file: url = '...'). */
   filter?: string;
   /** Filled in with how long each query took (ms; -1 = timed out), for the timing report. */
-  stats?: { plainMs: number[]; recentMs?: number };
+  stats?: { plainMs: number[]; recentMs?: number; sparseWins?: number };
 }
 
 export type VectorSearch = (queries: string[], topK: number, opts?: VectorSearchOptions) => Promise<Hit[]>;
@@ -88,6 +88,36 @@ export function recentFilter(now = new Date()): string {
 }
 
 type QueryResult = { id: string | number; data?: string; metadata?: VectorMeta };
+
+/** After this long without a hybrid result, also send the query keyword-only (0 = never). */
+export const QUERY_HEDGE_MS = Number(process.env.QUERY_HEDGE_MS ?? 1500);
+
+/**
+ * For the team's search check (/api/search?probe=1): the same query in each mode, timed, with no time limit
+ * beyond `capMs`, to see which part of the full-site search is slow.
+ */
+export async function probeModes(q: string, capMs = 20000) {
+  const index = vectorIndex();
+  const one = async (mode: QueryMode | "RECENT") => {
+    const t0 = performance.now();
+    const query = index.query({
+      data: q.slice(0, 2000),
+      topK: 10,
+      includeMetadata: true,
+      includeData: false,
+      ...(mode === "RECENT" ? { filter: recentFilter() } : { queryMode: mode }),
+    });
+    const cap = new Promise<"timeout">((r) => setTimeout(() => r("timeout"), capMs));
+    try {
+      const r = await Promise.race([query, cap]);
+      const ms = Math.round(performance.now() - t0);
+      return r === "timeout" ? { mode, ms, result: "timed out" } : { mode, ms, results: r.length, top: (r[0]?.metadata as VectorMeta | undefined)?.url };
+    } catch (e) {
+      return { mode, ms: Math.round(performance.now() - t0), error: String((e as Error)?.message ?? e).slice(0, 200) };
+    }
+  };
+  return Promise.all([one(QueryMode.HYBRID), one(QueryMode.DENSE), one(QueryMode.SPARSE), one("RECENT")]);
+}
 
 /** Merge result lists by rank (reciprocal rank fusion). */
 export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
@@ -126,27 +156,59 @@ export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
  */
 export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
   const index = vectorIndex();
-  const timeoutMs = opts.timeoutMs ?? 8000;
-  const ask = (q: string, filter?: string, record?: (ms: number) => void): Promise<QueryResult[] | undefined> => {
-    const q0 = performance.now();
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    const timeout = new Promise<undefined>((resolve) => {
-      timer = setTimeout(() => {
-        record?.(-1);
-        resolve(undefined);
-      }, timeoutMs);
+  const timeoutMs = opts.timeoutMs ?? 4500;
+  /**
+   * One query. If the hybrid query (which first turns the text into an embedding) is not back after
+   * QUERY_HEDGE_MS, the same words also go out as a keyword-only (sparse) query, which needs no embedding;
+   * whichever answers first is used. Resolves undefined when both run past the time limit.
+   */
+  const ask = (q: string, filter?: string, record?: (ms: number, sparse: boolean) => void): Promise<QueryResult[] | undefined> =>
+    new Promise((resolve, reject) => {
+      const q0 = performance.now();
+      let done = false;
+      let pending = 0;
+      let lastError: unknown;
+      let hedge: ReturnType<typeof setTimeout> | undefined;
+      const finish = (r: QueryResult[] | undefined, sparse: boolean) => {
+        if (done) return;
+        done = true;
+        clearTimeout(timer);
+        clearTimeout(hedge);
+        record?.(r ? Math.round(performance.now() - q0) : -1, sparse);
+        resolve(r);
+      };
+      const send = (mode?: QueryMode) => {
+        pending++;
+        index
+          .query({
+            data: q.slice(0, 2000),
+            topK: filter ? 10 : topK,
+            includeMetadata: true,
+            includeData: true,
+            filter,
+            ...(mode ? { queryMode: mode } : {}),
+          })
+          .then((r) => finish(r as QueryResult[], mode === QueryMode.SPARSE))
+          .catch((e) => {
+            lastError = e;
+            if (--pending === 0 && !done) {
+              done = true;
+              clearTimeout(timer);
+              clearTimeout(hedge);
+              reject(lastError);
+            }
+          });
+      };
+      const timer = setTimeout(() => finish(undefined, false), timeoutMs);
+      send();
+      if (QUERY_HEDGE_MS > 0) hedge = setTimeout(() => !done && send(QueryMode.SPARSE), QUERY_HEDGE_MS);
     });
-    const run = index
-      .query({ data: q.slice(0, 2000), topK: filter ? 10 : topK, includeMetadata: true, includeData: true, filter })
-      .then((r) => {
-        record?.(Math.round(performance.now() - q0));
-        return r as QueryResult[];
-      });
-    return Promise.race([run, timeout]).finally(() => clearTimeout(timer));
-  };
   const stats = opts.stats;
   let recorded = false;
-  const plainRec = (ms: number) => stats?.plainMs.push(ms);
+  const plainRec = (ms: number, sparse: boolean) => {
+    stats?.plainMs.push(ms);
+    if (stats && sparse) stats.sparseWins = (stats.sparseWins ?? 0) + 1;
+  };
   const recentRec = (ms: number) => {
     if (stats && !recorded) stats.recentMs = ms;
     recorded = true;

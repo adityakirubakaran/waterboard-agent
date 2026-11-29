@@ -12,8 +12,10 @@ export const MAX_TURNS = 12;
 
 /** Time limits (ms). A slow step is cut short and the answer goes ahead with what is already in hand. */
 export const REWRITE_TIMEOUT_MS = Number(process.env.REWRITE_TIMEOUT_MS ?? 2500);
-// Under load a full-site query can take 4 to 6 s; cutting it at 4 s lost the pages several tests depend on.
-export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 8000);
+// The full-site index is sometimes slow (queries running past 8 s); after this long the answer goes ahead
+// with the saved snapshot and whatever full-site results are back. Slow hybrid queries are also re-sent
+// keyword-only after QUERY_HEDGE_MS (lib/vectorStore.ts).
+export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 4500);
 
 /** Model used when the main model is busy or down, so the visitor still gets an answer. */
 export const FALLBACK_MODEL = process.env.GEMINI_FALLBACK_MODEL ?? REWRITE_MODEL;
@@ -212,6 +214,8 @@ export interface Timings {
   /** Each full-site query's time in ms (-1 = cut off), and the recent-files query's. */
   queryMs?: number[];
   recentMs?: number;
+  /** Queries answered by the keyword-only retry instead of the hybrid query. */
+  sparseWins?: number;
   feeDrillMs?: number;
   searchMs?: number;
   firstTextMs?: number;
@@ -314,7 +318,7 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
 
   const search = opts.vectorSearch === false ? undefined : opts.vectorSearch ?? (vectorConfigured() ? upstashSearch : undefined);
   const errors: string[] = [];
-  const stats = { plainMs: [] as number[], recentMs: undefined as number | undefined };
+  const stats = { plainMs: [] as number[], recentMs: undefined as number | undefined, sparseWins: undefined as number | undefined };
   const full = (qs: string[], recent: boolean) =>
     search
       ? search(qs, 20, { recent, timeoutMs: SEARCH_TIMEOUT_MS, stats }).catch((e) => {
@@ -405,6 +409,7 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
   out.hits = hits;
   if (stats.plainMs.length) timings.queryMs = stats.plainMs;
   if (stats.recentMs !== undefined) timings.recentMs = stats.recentMs;
+  if (stats.sparseWins) timings.sparseWins = stats.sparseWins;
   timings.searchMs = Math.round(performance.now() - t0);
   return out;
 }
