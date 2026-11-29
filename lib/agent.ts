@@ -12,9 +12,8 @@ export const MAX_TURNS = 12;
 
 /** Time limits (ms). A slow step is cut short and the answer goes ahead with what is already in hand. */
 export const REWRITE_TIMEOUT_MS = Number(process.env.REWRITE_TIMEOUT_MS ?? 2500);
-// The full-site index is sometimes slow (queries running past 8 s); after this long the answer goes ahead
-// with the saved snapshot and whatever full-site results are back. Slow hybrid queries are also re-sent
-// keyword-only after QUERY_HEDGE_MS (lib/vectorStore.ts).
+// The full-site index's keyword part can take up to 17 s (see QUERY_MODE in lib/vectorStore.ts), so queries
+// fall back to dense-only results after 1.2 s; after this long the answer goes ahead with whatever is back.
 export const SEARCH_TIMEOUT_MS = Number(process.env.SEARCH_TIMEOUT_MS ?? 4500);
 
 /** Model used when the main model is busy or down, so the visitor still gets an answer. */
@@ -214,7 +213,7 @@ export interface Timings {
   /** Each full-site query's time in ms (-1 = cut off), and the recent-files query's. */
   queryMs?: number[];
   recentMs?: number;
-  /** Queries answered by the keyword-only retry instead of the hybrid query. */
+  /** Queries answered by the dense-only result because the hybrid one was slow. */
   sparseWins?: number;
   feeDrillMs?: number;
   searchMs?: number;

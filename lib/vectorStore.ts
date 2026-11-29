@@ -72,8 +72,10 @@ export interface VectorSearchOptions {
   timeoutMs?: number;
   /** Metadata filter applied to every query (for example one file: url = '...'). */
   filter?: string;
+  /** For tests: a stand-in for the Upstash index. */
+  index?: Pick<Index<VectorMeta>, "query">;
   /** Filled in with how long each query took (ms; -1 = timed out), for the timing report. */
-  stats?: { plainMs: number[]; recentMs?: number; sparseWins?: number };
+  stats?: { plainMs: number[]; recentMs?: number; sparseWins?: number /* answered by the dense-only retry */ };
 }
 
 export type VectorSearch = (queries: string[], topK: number, opts?: VectorSearchOptions) => Promise<Hit[]>;
@@ -89,8 +91,19 @@ export function recentFilter(now = new Date()): string {
 
 type QueryResult = { id: string | number; data?: string; metadata?: VectorMeta };
 
-/** After this long without a hybrid result, also send the query keyword-only (0 = never). */
-export const QUERY_HEDGE_MS = Number(process.env.QUERY_HEDGE_MS ?? 1500);
+/**
+ * How the full-site index is queried. Timed on 11/28/2026 (/api/search?probe=1): the dense part always answers
+ * in about 0.2 s, while the keyword (sparse) part, and so a hybrid query, took anywhere from 0.05 s to 17 s
+ * depending on how common the question's words are ("state water board" is in most of the 1.25M passages).
+ *   auto (default): send the hybrid query and a dense-only query together; use the hybrid result if it is back
+ *     within HYBRID_GRACE_MS, otherwise the dense one. Keyword matching also comes from the snapshot (BM25).
+ *   dense | hybrid | sparse: that mode only.
+ */
+export type FullSiteMode = "auto" | "dense" | "hybrid" | "sparse";
+export const QUERY_MODE: FullSiteMode = (["auto", "dense", "hybrid", "sparse"] as const).find(
+  (m) => m === (process.env.FULL_SITE_QUERY_MODE ?? "auto").trim().toLowerCase(),
+) ?? "auto";
+export const HYBRID_GRACE_MS = Number(process.env.HYBRID_GRACE_MS ?? 1200);
 
 /**
  * For the team's search check (/api/search?probe=1): the same query in each mode, timed, with no time limit
@@ -98,14 +111,14 @@ export const QUERY_HEDGE_MS = Number(process.env.QUERY_HEDGE_MS ?? 1500);
  */
 export async function probeModes(q: string, capMs = 20000) {
   const index = vectorIndex();
-  const one = async (mode: QueryMode | "RECENT") => {
+  const one = async (mode: QueryMode | "RECENT" | "RECENT_DENSE") => {
     const t0 = performance.now();
     const query = index.query({
       data: q.slice(0, 2000),
       topK: 10,
       includeMetadata: true,
       includeData: false,
-      ...(mode === "RECENT" ? { filter: recentFilter() } : { queryMode: mode }),
+      ...(mode === "RECENT" ? { filter: recentFilter() } : mode === "RECENT_DENSE" ? { filter: recentFilter(), queryMode: QueryMode.DENSE } : { queryMode: mode }),
     });
     const cap = new Promise<"timeout">((r) => setTimeout(() => r("timeout"), capMs));
     try {
@@ -116,7 +129,7 @@ export async function probeModes(q: string, capMs = 20000) {
       return { mode, ms: Math.round(performance.now() - t0), error: String((e as Error)?.message ?? e).slice(0, 200) };
     }
   };
-  return Promise.all([one(QueryMode.HYBRID), one(QueryMode.DENSE), one(QueryMode.SPARSE), one("RECENT")]);
+  return Promise.all([one(QueryMode.HYBRID), one(QueryMode.DENSE), one(QueryMode.SPARSE), one("RECENT"), one("RECENT_DENSE")]);
 }
 
 /** Merge result lists by rank (reciprocal rank fusion). */
@@ -155,53 +168,65 @@ export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
  * dropped instead of holding up the answer; the search fails only when every query does.
  */
 export const upstashSearch: VectorSearch = async (queries, topK, opts = {}) => {
-  const index = vectorIndex();
+  const index = opts.index ?? vectorIndex();
   const timeoutMs = opts.timeoutMs ?? 4500;
   /**
-   * One query. If the hybrid query (which first turns the text into an embedding) is not back after
-   * QUERY_HEDGE_MS, the same words also go out as a keyword-only (sparse) query, which needs no embedding;
-   * whichever answers first is used. Resolves undefined when both run past the time limit.
+   * One query (see QUERY_MODE). Resolves undefined when nothing usable is back within the time limit, and
+   * rejects only when every request for it failed.
    */
-  const ask = (q: string, filter?: string, record?: (ms: number, sparse: boolean) => void): Promise<QueryResult[] | undefined> =>
+  const ask = (q: string, filter?: string, record?: (ms: number, dense: boolean) => void): Promise<QueryResult[] | undefined> =>
     new Promise((resolve, reject) => {
       const q0 = performance.now();
       let done = false;
       let pending = 0;
       let lastError: unknown;
-      let hedge: ReturnType<typeof setTimeout> | undefined;
-      const finish = (r: QueryResult[] | undefined, sparse: boolean) => {
+      let denseResult: QueryResult[] | undefined;
+      let grace: ReturnType<typeof setTimeout> | undefined;
+      const finish = (r: QueryResult[] | undefined, dense: boolean) => {
         if (done) return;
         done = true;
         clearTimeout(timer);
-        clearTimeout(hedge);
-        record?.(r ? Math.round(performance.now() - q0) : -1, sparse);
+        clearTimeout(grace);
+        record?.(r ? Math.round(performance.now() - q0) : -1, dense);
         resolve(r);
       };
-      const send = (mode?: QueryMode) => {
+      const failed = (e: unknown) => {
+        lastError = e;
+        if (denseResult) return finish(denseResult, true);
+        if (--pending === 0 && !done) {
+          done = true;
+          clearTimeout(timer);
+          clearTimeout(grace);
+          reject(lastError);
+        }
+      };
+      const send = (mode: QueryMode) => {
         pending++;
-        index
-          .query({
-            data: q.slice(0, 2000),
-            topK: filter ? 10 : topK,
-            includeMetadata: true,
-            includeData: true,
-            filter,
-            ...(mode ? { queryMode: mode } : {}),
-          })
-          .then((r) => finish(r as QueryResult[], mode === QueryMode.SPARSE))
-          .catch((e) => {
-            lastError = e;
-            if (--pending === 0 && !done) {
-              done = true;
-              clearTimeout(timer);
-              clearTimeout(hedge);
-              reject(lastError);
-            }
+        return index
+          .query({ data: q.slice(0, 2000), topK: filter ? 10 : topK, includeMetadata: true, includeData: true, filter, queryMode: mode })
+          .then((r) => {
+            pending--;
+            return r as QueryResult[];
+          }, (e) => {
+            failed(e);
+            return undefined;
           });
       };
-      const timer = setTimeout(() => finish(undefined, false), timeoutMs);
-      send();
-      if (QUERY_HEDGE_MS > 0) hedge = setTimeout(() => !done && send(QueryMode.SPARSE), QUERY_HEDGE_MS);
+      const timer = setTimeout(() => finish(denseResult, true), timeoutMs);
+      if (QUERY_MODE !== "auto") {
+        const mode = { dense: QueryMode.DENSE, hybrid: QueryMode.HYBRID, sparse: QueryMode.SPARSE }[QUERY_MODE];
+        void send(mode).then((r) => r && finish(r, mode === QueryMode.DENSE));
+        return;
+      }
+      // auto: hybrid if it is back within the grace period, else dense
+      let hybridFailed = false;
+      void send(QueryMode.HYBRID).then((r) => (r ? finish(r, false) : (hybridFailed = true)));
+      void send(QueryMode.DENSE).then((r) => {
+        if (!r) return;
+        denseResult = r;
+        if (hybridFailed || performance.now() - q0 >= HYBRID_GRACE_MS) finish(r, true);
+      });
+      grace = setTimeout(() => denseResult && finish(denseResult, true), HYBRID_GRACE_MS);
     });
   const stats = opts.stats;
   let recorded = false;

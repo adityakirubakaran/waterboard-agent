@@ -211,3 +211,26 @@ test("named systems, emails, phones and typed addresses in an answer become link
   ]);
   assert.equal(segs.map((s) => s.text).join(""), segs.map((s) => s.text).join(""));
 });
+
+test("full-site search uses the hybrid result when it is quick and the dense one when it is slow", async () => {
+  const { upstashSearch } = await import("../lib/vectorStore");
+  const row = (id: string) => ({ id, data: `Title\ntext ${id}`, metadata: { url: `https://www.waterboards.ca.gov/${id}.html`, title: id, format: "html" as const, sourceId: id } });
+  const fake = (hybridMs: number, denseMs: number) => ({
+    query: (async (req: { queryMode?: string }) => {
+      const hybrid = req.queryMode === "HYBRID";
+      await new Promise((r) => setTimeout(r, hybrid ? hybridMs : denseMs));
+      return [row(hybrid ? "hybrid" : "dense")];
+    }) as never,
+  });
+  const quick = await upstashSearch(["q"], 5, { recent: false, index: fake(100, 20) });
+  assert.equal(quick[0].chunk.id, "hybrid");
+  const stats = { plainMs: [] as number[] } as { plainMs: number[]; sparseWins?: number };
+  const t0 = Date.now();
+  const slow = await upstashSearch(["q"], 5, { recent: false, index: fake(10_000, 20), stats });
+  assert.equal(slow[0].chunk.id, "dense");
+  assert.ok(Date.now() - t0 < 2500, "did not wait for the slow hybrid query");
+  assert.equal(stats.sparseWins, 1);
+  const failing = { query: (async (req: { queryMode?: string }) => { if (req.queryMode === "HYBRID") throw new Error("boom"); await new Promise((r) => setTimeout(r, 30)); return [row("dense")]; }) as never };
+  const r = await upstashSearch(["q"], 5, { recent: false, index: failing });
+  assert.equal(r[0].chunk.id, "dense");
+});

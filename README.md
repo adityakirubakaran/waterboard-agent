@@ -50,7 +50,7 @@ Answers used to take 10 to 40 seconds: the rewrite step finished before any sear
 full thinking, and the chat showed nothing until the whole reply was done. Now:
 
 - The first full-site search starts right away; the rewrite runs alongside it and is dropped if it takes over 2.5 s.
-- The full-site index is sometimes slow (queries past 8 s). A query not back after 1.5 s is re-sent keyword-only (`QUERY_HEDGE_MS`), and after 4.5 s (`SEARCH_TIMEOUT_MS`) the answer goes ahead with the saved snapshot plus whatever is back. `/api/search?q=...&probe=1` times one query in each search mode.
+- Full-site queries go out hybrid and dense-only at the same time (`FULL_SITE_QUERY_MODE=auto`). On 11/28 a probe timed the dense part at about 0.2 s every time, while the keyword (sparse) part, and so a hybrid query, took 0.05 s to 17 s depending on how common the question's words are. The hybrid result is used if it is back within 1.2 s (`HYBRID_GRACE_MS`), otherwise the dense one; keyword matching also comes from the saved snapshot (BM25 on the server). After 4.5 s (`SEARCH_TIMEOUT_MS`) the answer goes ahead with whatever is back. `/api/search?q=...&probe=1` times one query in each mode.
 - The answer model runs with low thinking (`GEMINI_THINKING`: minimal, low, medium, high or default). Models that take a
   thinking level and models that take a token budget are both handled.
 - The answer streams into the chat word by word (`stream: true` on `/api/chat`; lines of JSON).
