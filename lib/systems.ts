@@ -11,6 +11,17 @@ export interface SystemLink {
 }
 
 export const SYSTEMS: SystemLink[] = [
+  // CalWATRS tools named on the Water Rights Applications page (checked November 29, 2026)
+  {
+    name: "Search Records & Documents",
+    url: "https://calwatrs.waterboards.ca.gov/portal/s/search-information",
+    pattern: /Search Records (?:&|and) Documents(?: (?:feature|tool|page))?/i,
+  },
+  {
+    name: "Milestone Summary Report",
+    url: "https://calwatrs.waterboards.ca.gov/portal/s/milestone-summary-report",
+    pattern: /Milestone Summary Report/i,
+  },
   {
     name: "CalWATRS",
     url: "https://calwatrs.waterboards.ca.gov/portal/s",
@@ -56,6 +67,26 @@ export const SYSTEMS: SystemLink[] = [
     name: "Contact the Fund",
     url: "https://www.waterboards.ca.gov/water_issues/programs/ustcf/howtocontactus.html",
     pattern: /Contact the Fund(?: page)?/i,
+  },
+  {
+    name: "Permit Time Extensions page",
+    url: "https://www.waterboards.ca.gov/waterrights/water_issues/programs/petitions/permit_time_extensions.html",
+    pattern: /Permit Time Extensions page/i,
+  },
+  {
+    name: "Water Rights FAQs",
+    url: "https://www.waterboards.ca.gov/waterrights/board_info/faqs.html",
+    pattern: /Water Rights? FAQs?(?: page)?/i,
+  },
+  {
+    name: "Consulting attorneys who work with water rights",
+    url: "https://www.waterboards.ca.gov/waterrights/board_info/consulting-attorneys.html",
+    pattern: /(?:list of )?consulting attorneys(?: who work with water rights)?/i,
+  },
+  {
+    name: "Administrative Hearings Office",
+    url: "https://www.waterboards.ca.gov/water_issues/programs/administrative_hearings_office/",
+    pattern: /Administrative Hearings Office(?: \(AHO\))?(?: page)?/,
   },
   {
     name: "Contact Us page",

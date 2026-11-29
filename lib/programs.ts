@@ -7,7 +7,8 @@ import type { Hit } from "./retrieval";
  * touches the program. Each line was checked word for word on the program's page (CHECKED below); the
  * model cites a card like any other excerpt, and the citation links to that page.
  *
- * Keep cards to where-to-apply and contacts. Fees, deadlines and rules come from the pages themselves.
+ * Keep cards to where-to-apply and contacts, plus what decides the answer when the page says so (where a
+ * project is, how big it is). Fees, deadlines and rules come from the pages themselves.
  */
 
 export const CHECKED = "November 28, 2026";
@@ -25,6 +26,8 @@ export interface ProgramCard {
   /** Where the program's own search looks (default: paths), when the answer often sits in a shared file. */
   searchPaths?: string[];
   text: string;
+  /** When the card was checked on the live page, if later than CHECKED. */
+  checked?: string;
 }
 
 const WB = "https://www.waterboards.ca.gov";
@@ -103,7 +106,47 @@ export const PROGRAMS: ProgramCard[] = [
     paths: ["/waterrights/"],
     text:
       "Water right applications, petitions and annual water use reports are filed online in CalWATRS (calwatrs.waterboards.ca.gov). Small domestic and livestock stockpond uses can be registered through the Registrations program. " +
+      "Water right records and documents can be looked up with the Search Records & Documents feature in CalWATRS. For a pending application, contact the assigned lead staff listed in the Milestone Summary Report in CalWATRS. " +
       "Contact: Division of Water Rights, dwr@waterboards.ca.gov, (916) 341-5300. CalWATRS login or PIN help: CalWATRS-Help@waterboards.ca.gov, (916) 341-5333.",
+    checked: "November 29, 2026",
+  },
+  {
+    id: "water-right-time-extensions",
+    name: "Petitions for Permit Time Extension (water rights)",
+    url: `${WB}/waterrights/water_issues/programs/petitions/permit_time_extensions.html`,
+    match: [/\btime extensions?\b|\bextension of time\b|\bextend\w* (?:my |our |the )?(?:water right )?permit\b/i],
+    paths: ["/waterrights/water_issues/programs/petitions/"],
+    text:
+      "A Petition for Permit Time Extension is filed in CalWATRS (the Permit Time Extensions page links the CalWATRS petition filing instructions). Questions about filing a petition: Division of Water Rights, (916) 341-5300. " +
+      "Where the project is changes the requirements: projects in Marin, Sonoma, and portions of Napa, Mendocino, and Humboldt Counties must also comply with the Policy for Maintaining Instream Flows in Northern California Coastal Streams, which can add requirements such as a hydrologic analysis. " +
+      "Project size matters too: for large projects (greater than 200 acre-feet or three cubic feet per second), a hearing must be held if a protest is not resolved.",
+    checked: "November 29, 2026",
+  },
+  {
+    id: "pre-1914-riparian",
+    name: "Pre-1914, riparian and other claimed water rights",
+    url: `${WB}/waterrights/board_info/faqs.html`,
+    match: [/\bpre-?\s?1914\b|\briparian\b|\bprescriptive\b|\badjudicat\w*|\bdecree\b/i],
+    paths: ["/waterrights/water_issues/programs/diversion_use/"],
+    text:
+      "Per the Water Rights FAQs, riparian, prescriptive and pre-1914 water rights can only be confirmed by the courts. The Division of Water Rights records a claim filed on a Statement of Water Diversion and Use without verifying that the right exists. " +
+      "Questions about what such a right allows are legal questions: the Division's Business Information Contacts page links a list of consulting attorneys who work with water rights (the Division does not recommend or endorse any firm). " +
+      "To file a Statement of Water Diversion and Use or a supplemental statement: dwr@waterboards.ca.gov, (916) 341-5300.",
+    checked: "November 29, 2026",
+  },
+  {
+    id: "aho",
+    name: "Administrative Hearings Office (AHO)",
+    url: `${WB}/water_issues/programs/administrative_hearings_office/`,
+    match: [
+      /\badministrative hearings? office\b|\bAHO\b|\bhearing officers?\b/i,
+      /\b(?:water rights?|petitions?|protests?|enforcement|cease and desist|proceedings?)\b.*\bhearings?\b|\bhearings?\b.*\b(?:water rights?|petitions?|protests?|enforcement|proceedings?)\b/i,
+    ],
+    paths: ["/water_issues/programs/administrative_hearings_office/"],
+    text:
+      "The Administrative Hearings Office (AHO) is an independent unit of the State Water Board that holds hearings on water right matters. Its page lists current and completed proceedings (water right enforcement, water right licensing and permitting, fully appropriated stream petitions, court references, drinking water permitting), the hearing calendar, and AHO notices, rulings and orders. " +
+      "Contact: AdminHrgOffice@waterboards.ca.gov, (916) 341-6940.",
+    checked: "November 29, 2026",
   },
   {
     id: "water-rights-fees",
@@ -188,7 +231,7 @@ const MAX_CARDS = 3;
 
 /**
  * Cards for this conversation: the latest question's matches first, then earlier turns, then all turns read
- * together, then matching search results.
+ * together; matching search results only when none of those matched.
  */
 export function matchPrograms(userTurns: string[], hits: Hit[] = [], max = MAX_CARDS): ProgramCard[] {
   const picked: ProgramCard[] = [];
@@ -202,10 +245,13 @@ export function matchPrograms(userTurns: string[], hits: Hit[] = [], max = MAX_C
   if (earlier) for (const p of PROGRAMS) if (fits(p, earlier)) add(p);
   // a program can take two turns to name ("I'm looking for funding" ... "to upgrade our sewage plant")
   if (earlier) for (const p of PROGRAMS) if (fits(p, `${earlier} ${last}`)) add(p);
-  for (const h of hits.slice(0, 4)) {
-    const path = h.chunk.url.replace(/^https?:\/\/[^/]+/, "");
-    for (const p of PROGRAMS) if (p.paths.some((pre) => path.startsWith(pre) || path.includes(pre))) add(p);
-  }
+  // Pages found can bring a card only when the visitor's words matched none: a cannabis page in the results
+  // must not put the cannabis program's phone number on an answer about another kind of water right.
+  if (!picked.length)
+    for (const h of hits.slice(0, 4)) {
+      const path = h.chunk.url.replace(/^https?:\/\/[^/]+/, "");
+      for (const p of PROGRAMS) if (p.paths.some((pre) => path.startsWith(pre) || path.includes(pre))) add(p);
+    }
   return picked;
 }
 
@@ -220,9 +266,9 @@ export function cardHit(p: ProgramCard): Hit {
       title: `${p.name} (program directory)`,
       section: "Program directory",
       format: "html",
-      heading: `Where to apply and who to contact (checked on the live page ${CHECKED})`,
+      heading: `Where to apply and who to contact (checked on the live page ${p.checked ?? CHECKED})`,
       text: p.text,
-      date: CHECKED,
+      date: p.checked ?? CHECKED,
     },
   };
 }

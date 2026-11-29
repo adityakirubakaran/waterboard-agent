@@ -9,6 +9,7 @@ interface Source {
   title: string;
   url: string;
   page?: number;
+  sourceId?: string;
 }
 interface Msg {
   role: "user" | "assistant";
@@ -51,6 +52,58 @@ function sessionId(): string {
 
 function isPdf(url: string) {
   return /\.pdf(#|$)/i.test(url);
+}
+
+function DocLabel({ s }: { s: Source }) {
+  return (
+    <>
+      <span className={`doc-badge${isPdf(s.url) ? " doc-pdf" : ""}`}>{isPdf(s.url) ? "PDF" : "Page"}</span>
+      <span className="doc-title">
+        {s.title}
+        {s.page && s.page > 1 ? <span className="doc-page">, page {s.page}</span> : null}
+      </span>
+    </>
+  );
+}
+
+/**
+ * Where the answer came from. In interviews, reviewers wanted the agent to get people to the right page
+ * quickly rather than stand in for it, so an answer leads with the document to open (the first page cited,
+ * preferring a real page over a program directory note) and lists the others under it.
+ */
+function Sources({ sources, status }: { sources: Source[]; status?: string }) {
+  const main = status === "answered" ? (sources.find((s) => s.sourceId !== "program-directory") ?? sources[0]) : undefined;
+  const rest = sources.filter((s) => s !== main);
+  return (
+    <div className="msg-sources">
+      {main && (
+        <a className="source-main" href={main.url} target="_blank" rel="noopener noreferrer">
+          <span className="source-main-label">Read it on the official {isPdf(main.url) ? "document" : "page"}</span>
+          <span className="source-main-doc">
+            <DocLabel s={main} />
+          </span>
+          <svg viewBox="0 0 12 12" aria-hidden="true">
+            <path d="M4.5 2.5h5v5M9.5 2.5 3 9" />
+          </svg>
+          <span className="sr-only"> (opens in a new tab)</span>
+        </a>
+      )}
+      {rest.length > 0 && (
+        <>
+          <p>{main ? "Also see" : status === "answered" ? "Sources" : "Where to get help"}</p>
+          <ul>
+            {rest.map((s) => (
+              <li key={s.url}>
+                <a href={s.url} target="_blank" rel="noopener noreferrer">
+                  <DocLabel s={s} />
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
 }
 
 /** Emails, phone numbers and named systems (CalWATRS, SMARTS, FAAST...) in an answer become links. */
@@ -301,10 +354,12 @@ export default function ChatWidget() {
         {msgs.length === 0 && (
           <div className="chat-intro">
             <p>
-              Ask about fees, permits, deadlines or forms. I&apos;ll answer from Water Board pages, link where it came from, and tell
-              you the next step and who to contact.
+              Ask about fees, permits, deadlines or forms. I&apos;ll point you to the Water Board page or document that answers it, and
+              tell you the next step and who to contact.
             </p>
-            <p className="chat-intro-note">I can&apos;t give legal advice or look up your own permit, application or payment.</p>
+            <p className="chat-intro-note">
+              I can&apos;t give legal advice or look up your own permit, application or payment. Check the linked page before you act.
+            </p>
             <p className="chips-label">Try one of these</p>
             <div className="chips">
               {STARTERS.map((s) => (
@@ -345,24 +400,7 @@ export default function ChatWidget() {
                 ) : (
                   <AnswerText text={m.content} streaming={m.streaming} />
                 )}
-                {!m.error && !m.streaming && m.sources && m.sources.length > 0 && (
-                  <div className="msg-sources">
-                    <p>{m.status === "answered" ? "Sources" : "Where to get help"}</p>
-                    <ul>
-                      {m.sources.map((s) => (
-                        <li key={s.url}>
-                          <a href={s.url} target="_blank" rel="noopener noreferrer">
-                            <span className={`doc-badge${isPdf(s.url) ? " doc-pdf" : ""}`}>{isPdf(s.url) ? "PDF" : "Page"}</span>
-                            <span className="doc-title">
-                              {s.title}
-                              {s.page && s.page > 1 ? <span className="doc-page">, page {s.page}</span> : null}
-                            </span>
-                          </a>
-                        </li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
+                {!m.error && !m.streaming && m.sources && m.sources.length > 0 && <Sources sources={m.sources} status={m.status} />}
               </div>
               {m === lastBot && !busy && (m.options?.length ?? 0) > 0 && (
                 <div className="chips chips-options" aria-label="Choose an answer">

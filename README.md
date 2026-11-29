@@ -74,13 +74,31 @@ full thinking, and the chat showed nothing until the whole reply was done. Now:
 - **Follow-ups:** two or three likely next questions appear as buttons under each answer.
 - **Clarifying questions** come with answer choices the visitor can tap (for example "Construction site" or "Factory").
 
+### Interview feedback (November 24, 2026)
+
+A user interview asked for an agent that gets people to the right page fast instead of summarizing, asks the
+question that decides a specific process, and never hands out a contact that can't help. What changed:
+
+- **Source first:** answers name the page or document the fact comes from and stay under ~90 words; the chat leads
+  with that document as a "Read it on the official page" link (PDFs open at the cited page), other pages below it.
+- **The question that decides it:** program cards can say what changes the answer when the live page says so. A water
+  right permit time extension asks where the project is (Marin, Sonoma and parts of Napa, Mendocino and Humboldt
+  counties have extra requirements under the Northern California Coastal Streams policy).
+- **No wrong-program contacts:** a contact is given only when a passage shows that office handles the topic; cards
+  from search results are added only when the visitor's words matched no program. Questions about what a pre-1914 or
+  riparian right allows are treated as legal questions: the Water Rights FAQs (only courts confirm those rights) and the
+  Division's consulting attorneys list, no staff phone number.
+- **Specific resources:** an Administrative Hearings Office card (current and completed proceedings, rulings, calendar)
+  with its own search inside AHO documents, and links to CalWATRS Search Records & Documents and the Milestone Summary
+  Report for record lookups.
+
 | Rubric item | Where it's handled |
 |---|---|
 | Cited | Every `answered` reply must cite a passage; the chat shows the page link (PDFs open at the cited page). |
 | Knows its limits / hands off | `not_found` status, then the program contact from the passages, or Contact Us and the regional board map. |
 | Clarifies | `clarify` status: one question (county, type of business, drinking water vs. wastewater...). |
 | Stays in scope | `out_of_scope` status for legal advice, predictions about someone's own case, and off-topic requests. |
-| Plain language | Prompt rules: short sentences, spell out acronyms, under ~130 words. |
+| Plain language | Prompt rules: short sentences, spell out acronyms, under ~90 words (the linked page carries the detail). |
 | Follow-ups / next step | Program directory cards, a "Next step" sentence, follow-up buttons, answer choices for clarifying questions. |
 | Current | Each passage carries the date printed on its page or file; the prompt prefers the newest dated version and gives today's date. |
 | Visible disclaimer | Banner at the top of the page and a fixed line in the chat box. |
