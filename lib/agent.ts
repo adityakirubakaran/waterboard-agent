@@ -6,6 +6,21 @@ import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinkin
 import { CONTACT_PAGE, REGIONAL_MAP, RESPONSE_SCHEMA, REWRITE_INSTRUCTION, systemInstruction } from "./prompt";
 import { cardHit, matchPrograms } from "./programs";
 import { AnswerStream } from "./streamAnswer";
+import {
+  CHANGE_QUERIES,
+  COMPARE_QUESTION,
+  conversationOrders,
+  findFlowMgd,
+  findInvoiceNumbers,
+  findWdid,
+  findWdidsTyped,
+  flowTyped,
+  orderFilter,
+  supersededOrder,
+  type OrderRef,
+} from "./documents";
+import { FEE_WORDS, NPDES_FEE_CONTEXT, feeEstimateHit, feeMethodHit, surchargesFromText } from "./fees";
+import { invoiceHit, lookupInvoices } from "./invoices";
 
 export const MAX_QUESTION_CHARS = 1000;
 export const MAX_TURNS = 12;
@@ -216,6 +231,11 @@ export interface Timings {
   /** Queries answered by the dense-only result because the hybrid one was slow. */
   sparseWins?: number;
   feeDrillMs?: number;
+  /** Searches inside the permits or orders named in the conversation, and how many passages they added. */
+  docMs?: number;
+  docRows?: number;
+  /** The live invoice lookup. */
+  invoiceMs?: number;
   /** The search inside the matched programs' own pages, and how many of its passages were added. */
   programMs?: number;
   programRows?: number;
@@ -235,6 +255,8 @@ export interface AnswerOptions {
   vectorSearch?: VectorSearch | false;
   /** Program directory cards (where to apply, who to contact) alongside the search results; default true. */
   programCards?: boolean;
+  /** Live lookup in the public fee invoice search; pass false to skip it (tests), or a stand-in. */
+  invoiceLookup?: typeof lookupInvoices | false;
   today?: string;
   k?: number;
   /** Streaming: called with each new piece of answer text as the model writes it. */
@@ -302,6 +324,10 @@ export interface SearchResult {
   snapshot?: Hit[];
   hits: Hit[];
   timings: Timings;
+  /** Orders named in the conversation and the passages found inside them. */
+  docs?: { orders: OrderRef[]; previous?: OrderRef; rows: Hit[]; currentRows: Hit[] };
+  /** The visitor is asking what a wastewater / NPDES permit costs. */
+  feeAsk?: boolean;
 }
 
 /**
@@ -339,6 +365,14 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
   // other rows. When the first search turns up a fee schedule, search inside it for the best rows, while the
   // rest of the search is still running.
   const lastQ = convo.filter((m) => m.role === "user").pop()?.content ?? "";
+
+  // Permits and orders named in the conversation (R3-2024-0001): search inside those files too, and for
+  // "what changed" inside the order it replaced. Filtered queries take about 0.2 s and start now.
+  const userText = convo.filter((m) => m.role === "user").map((m) => m.content);
+  const lastTwo = userText.slice(-2).join(" ");
+  out.feeAsk = FEE_WORDS.test(lastTwo) && NPDES_FEE_CONTEXT.test(userText.join(" "));
+  const orders = conversationOrders(convo);
+  const docsP = search && orders.length ? searchOrders(search, orders, lastQ, COMPARE_QUESTION.test(lastQ), out.feeAsk, timings) : undefined;
   const drill: Promise<Hit[]> =
     search && FEE_QUESTION.test(lastQ)
       ? fullA.then(async (a) => {
@@ -432,12 +466,81 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
     hits = mergeHits([progRows, hits], opts.k ?? EXCERPTS, 4, [1, 1]);
     timings.programRows = progRows.length;
   }
+
+  // Passages from inside the named orders go first: they are the documents the visitor asked about. They are
+  // added after the merges above, which keep at most 4 passages per file and would cut a comparison short.
+  const docs = docsP ? await docsP : undefined;
+  if (docs?.rows.length) {
+    const keys = new Set(docs.rows.map(passageKey));
+    const k = (opts.k ?? EXCERPTS) + (docs.previous ? 2 : 0);
+    hits = [...docs.rows, ...hits.filter((h) => !keys.has(passageKey(h)))].slice(0, Math.max(k, docs.rows.length));
+    timings.docRows = docs.rows.length;
+  }
+  out.docs = docs;
   out.hits = hits;
   if (stats.plainMs.length) timings.queryMs = stats.plainMs;
   if (stats.recentMs !== undefined) timings.recentMs = stats.recentMs;
   if (stats.sparseWins) timings.sparseWins = stats.sparseWins;
   timings.searchMs = Math.round(performance.now() - t0);
   return out;
+}
+
+/** Label a passage with the order it comes from, so the model can tell the current order from the old one. */
+function labelled(h: Hit, label: string): Hit {
+  return { ...h, chunk: { ...h.chunk, heading: h.chunk.heading ? `${label}; ${h.chunk.heading}` : label } };
+}
+
+/**
+ * Search inside the files of the orders named in the conversation. For "what changed" questions, also search the
+ * current order's fact sheet for its account of the previous order, find which order it replaced ("this Order
+ * supersedes Order R3-2014-0033"), and search inside that one too.
+ */
+async function searchOrders(
+  search: VectorSearch,
+  orders: OrderRef[],
+  question: string,
+  compare: boolean,
+  feeAsk: boolean,
+  timings: Timings,
+): Promise<NonNullable<SearchResult["docs"]>> {
+  const d0 = performance.now();
+  const inside = (o: OrderRef, qs: string[], k: number) =>
+    search(qs, k, { filter: orderFilter(o), timeoutMs: 3000 })
+      .then((r) => r.slice(0, k * Math.max(1, qs.length)))
+      .catch(() => [] as Hit[]);
+  const current = orders[0];
+  const [asked, other, changes, feeFacts] = await Promise.all([
+    inside(current, [question], compare ? 3 : 5),
+    orders[1] && !compare ? inside(orders[1], [question], 3) : Promise.resolve([] as Hit[]),
+    compare ? inside(current, CHANGE_QUERIES, 2) : Promise.resolve([] as Hit[]),
+    feeAsk ? inside(current, ["permitted flow design flow capacity MGD WDID approved pretreatment program recycled water production"], 4) : Promise.resolve([] as Hit[]),
+  ]);
+  const currentRows = [...asked, ...changes, ...feeFacts];
+  let previous: OrderRef | undefined;
+  let before: Hit[] = [];
+  if (compare) {
+    previous = supersededOrder(currentRows.map((h) => h.chunk.text), current) ?? (orders[1]?.id !== current.id ? orders[1] : undefined);
+    if (previous) before = await inside(previous, [question, "effluent limitations and requirements"], 3);
+  }
+  const seen = new Set<string>();
+  const rows: Hit[] = [];
+  const add = (list: Hit[], label: string, max: number) => {
+    let n = 0;
+    for (const h of list) {
+      const key = passageKey(h);
+      if (seen.has(key) || n >= max) continue;
+      seen.add(key);
+      rows.push(labelled(h, label));
+      n++;
+    }
+  };
+  const isCurrent = compare ? `From Order ${current.id}, the current order` : `From Order ${current.id}`;
+  add([...asked, ...changes], isCurrent, compare ? 8 : 4);
+  add(feeFacts, isCurrent, 2);
+  if (previous) add(before, `From Order ${previous.id}, the order that ${current.id} replaced`, 4);
+  if (other.length) add(other, `From Order ${orders[1].id}`, 2);
+  timings.docMs = Math.round(performance.now() - d0);
+  return { orders, previous, rows, currentRows };
 }
 
 /** How many matched programs get their own search, and how many of its passages can join the excerpts. */
@@ -482,12 +585,48 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   const question = convo[convo.length - 1]?.content?.trim() ?? "";
 
   opts.onStage?.("searching");
-  const { hits, queries, timings } = await searchAll(convo, { ...opts, corpus });
+  const userTurns = convo.filter((m) => m.role === "user").map((m) => m.content);
+  const typed = userTurns.join("\n");
+  const today = opts.today ?? todayPacific();
+  // an invoice number or WDID the visitor typed: look it up in the public invoice search while we search
+  const lookup = opts.invoiceLookup === false ? undefined : (opts.invoiceLookup ?? lookupInvoices);
+  const typedInvoice = findInvoiceNumbers(userTurns[userTurns.length - 1] ?? "")[0] ?? findInvoiceNumbers(typed)[0];
+  const typedWdid = findWdidsTyped(typed)[0];
+  const i0 = performance.now();
+  const earlyLookup =
+    lookup && (typedInvoice || typedWdid) ? lookup(typedInvoice ? { invoiceNo: typedInvoice } : { wdid: typedWdid }) : undefined;
+
+  const { hits, queries, timings, docs, feeAsk } = await searchAll(convo, { ...opts, corpus });
 
   // where to apply and who to contact, for the programs this conversation is about
-  const userTurns = convo.filter((m) => m.role === "user").map((m) => m.content);
   const cards = opts.programCards === false ? [] : matchPrograms(userTurns, hits).map(cardHit);
-  const excerpts = [...hits, ...cards];
+  const extras: Hit[] = [];
+
+  // fee questions about a wastewater / NPDES permit: the published formula, worked out when the flow is known
+  const currentTexts = (docs?.currentRows ?? []).map((h) => h.chunk.text);
+  if (feeAsk) {
+    const typedFlow = flowTyped(typed);
+    const found = typedFlow ? undefined : findFlowMgd(currentTexts);
+    const order = docs?.orders[0]?.id;
+    if (typedFlow || found)
+      extras.push(
+        feeEstimateHit({
+          mgd: typedFlow ?? found!.mgd,
+          flowSource: typedFlow ? "the flow the visitor gave" : `Order ${order}: "${found!.quote}"`,
+          ...surchargesFromText(currentTexts, typed),
+        }),
+      );
+    else extras.push(feeMethodHit());
+  }
+
+  // invoices: what the visitor typed, or for a fee question the WDID printed in the permit they named
+  const permitWdid = feeAsk && !earlyLookup ? currentTexts.map(findWdid).find(Boolean) : undefined;
+  const lateLookup = lookup && permitWdid ? lookup({ wdid: permitWdid }) : undefined;
+  const invoiceRows = await (earlyLookup ?? lateLookup);
+  if (earlyLookup || lateLookup) timings.invoiceMs = Math.round(performance.now() - i0);
+  if (invoiceRows?.length) extras.push(invoiceHit(invoiceRows, typedInvoice ? `invoice ${typedInvoice}` : `WDID ${typedWdid ?? permitWdid}`, today));
+
+  const excerpts = [...hits, ...extras, ...cards];
 
   const contents: { role: "user" | "model"; text: string }[] = convo.slice(0, -1).map((m) => ({
     role: m.role === "user" ? "user" : "model",
@@ -511,7 +650,7 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
       onDelta(add);
     };
   }
-  const raw = await model(systemInstruction(opts.today ?? todayPacific()), contents, onText);
+  const raw = await model(systemInstruction(today), contents, onText);
   timings.answerMs = Math.round(performance.now() - g0);
 
   let parsed: { status?: string; answer?: string; citations?: unknown; follow_ups?: unknown; options?: unknown };

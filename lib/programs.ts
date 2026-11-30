@@ -167,9 +167,34 @@ export const PROGRAMS: ProgramCard[] = [
     id: "water-quality-fees",
     name: "Water Quality Fees",
     url: `${WB}/resources/fees/water_quality/`,
-    match: [/\b(water quality|permit|storm ?water|npdes|discharge)\b.*\b(fee|invoice|bill)\w*|\b(fee|invoice|bill)\w*\b.*\b(water quality|storm ?water|npdes|discharge) permit\b/i],
+    match: [
+      /\b(water quality|permit|storm ?water|npdes|discharge|wastewater|wdr)\b.*\b(fee|invoice|bill)\w*|\b(fee|invoice|bill)\w*\b.*\b(water quality|storm ?water|npdes|discharge|wastewater) permit\b/i,
+      /\binvoices?\b/i,
+    ],
+    unless: /\bwater rights?\b/i,
     paths: ["/resources/fees/water_quality"],
-    text: "Contact for water quality fee and invoice questions: SWFees@waterboards.ca.gov, (916) 341-5247.",
+    searchPaths: ["/resources/fees/water_quality", "/resources/fees/stakeholder/docs/2026/fy2627-wq-feeschedule"],
+    text:
+      "Water quality permit fees are set by the FY 2026-27 Water Quality Fee Schedule (California Code of Regulations, title 23, sections 2200-2200.9). " +
+      "Look up a stormwater or wastewater permit fee invoice with the Storm Water and Wastewater Permit Fee Invoice Information search: search by region, WDID or invoice number (no dash); it lists each invoice's fiscal year, amount, status, fee type and facility. " +
+      "Contact: stormwater fees SWFees@waterboards.ca.gov; non-stormwater fees (wastewater, NPDES and other waste discharge requirements) FeeBranch@waterboards.ca.gov; phone (916) 341-5247.",
+    checked: "November 30, 2026",
+  },
+  {
+    id: "ciwqs-reports",
+    name: "CIWQS public reports (violations, enforcement, facility records)",
+    url: `${WB}/resources/data_databases/`,
+    match: [
+      /\bciwqs\b|\bciwix\b|\bcwix\b/i,
+      /\b(violations?|enforcement (actions?|history)|compliance (history|record)|penalt(y|ies)|inspections?)\b.*\b(facility|plant|wwtp|wrrf|city|permit|discharger|treatment|county)\b|\b(facility|plant|wwtp|city|discharger)\b.*\b(violations?|penalt(y|ies)|inspections?)\b/i,
+    ],
+    paths: ["/water_issues/programs/ciwqs/", "/resources/data_databases/"],
+    text:
+      "CIWQS public reports need no login. CIWQS Violation Reports: choose county, regional board or violation type, then program type, violation source, agency type and date range, and drill down to individual violations. " +
+      "CIWQS Facility At-a-Glance Report: one facility's owner, violations, inspections and orders on one screen; search by facility name, address, zip code, related party or WDID. " +
+      "CIWQS Mandatory Minimum Penalty Report: mandatory minimum penalty violations (Water Code sections 13385(h) and (i) and 13385.1(a)). CIWQS Enforcement Reports: enforcement actions by regional board. " +
+      "Contact: CIWQS Help Center, ciwqs@waterboards.ca.gov, (866) 792-4977.",
+    checked: "November 30, 2026",
   },
   {
     id: "ust-cleanup",
@@ -212,9 +237,15 @@ export const PROGRAMS: ProgramCard[] = [
     id: "ww-operators",
     name: "Wastewater Operator Certification",
     url: `${WB}/water_issues/programs/operator_certification/operator_certification.html`,
-    match: [/\bwastewater\b.*\b(operator|certificat\w*|exam|license|renew\w*)\b|\b(operator|certificat\w*|exam)\b.*\bwastewater\b/i],
+    match: [
+      /\bwastewater\b.*\b(operator|certificat\w*|exam|license|licensing|renew\w*)\b|\b(operator|certificat\w*|exam)\b.*\bwastewater\b/i,
+      /\bwwtp\b.*\b(operator|certificat\w*|exam|licens\w*|renew\w*|reciprocity)\b|\b(operator|certificat\w*|licens\w*|reciprocity)\b.*\bwwtp\b/i,
+    ],
     paths: ["/water_issues/programs/operator_certification/"],
-    text: "Contact: Wastewater Operator Certification Program, wwopcertprogram@waterboards.ca.gov, (916) 341-5819.",
+    text:
+      "Operators certified in another state, U.S. territory or tribal land apply for an Examination Waiver (formerly known as reciprocity); the program has no formal reciprocity agreements with other states. They submit a certification application and fee and an exam waiver application and fee. " +
+      "Contact: Wastewater Operator Certification Program, wwopcertprogram@waterboards.ca.gov, (916) 341-5819.",
+    checked: "November 30, 2026",
   },
   {
     id: "lahontan",

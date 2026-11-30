@@ -68,6 +68,37 @@ export const SYSTEMS: SystemLink[] = [
     url: "https://www.waterboards.ca.gov/water_issues/programs/ustcf/howtocontactus.html",
     pattern: /Contact the Fund(?: page)?/i,
   },
+  // Water Quality Fees page and the Data and Databases page (checked November 30, 2026)
+  {
+    name: "Storm Water and Wastewater Permit Fee Invoice Information",
+    url: "https://public3.waterboards.ca.gov/infofees/faces/invoiceSearch.xhtml",
+    pattern: /Storm ?Water and Waste ?Water Permit Fee Invoice Information(?: search| page| tool)?|(?:public )?(?:permit )?fee invoice search/i,
+  },
+  {
+    name: "FY 2026-27 Water Quality Fee Schedule",
+    url: "https://www.waterboards.ca.gov/resources/fees/stakeholder/docs/2026/fy2627-wq-feeschedule.pdf",
+    pattern: /(?:FY |fiscal year )2026-27 Water Quality Fee Schedule/i,
+  },
+  {
+    name: "CIWQS Violation Reports",
+    url: "https://ciwqs.waterboards.ca.gov/ciwqs/readOnly/CiwqsReportServlet?inCommand=reset&reportName=PublicVioSummaryReport",
+    pattern: /CIWQS (?:public )?Violation Reports?/i,
+  },
+  {
+    name: "CIWQS Facility At-a-Glance Report",
+    url: "https://ciwqs.waterboards.ca.gov/ciwqs/readOnly/CiwqsReportServlet?reportName=facilityAtAGlance&inCommand=reset",
+    pattern: /(?:CIWQS )?Facility At[- ]a[- ]Glance(?: Report)?/i,
+  },
+  {
+    name: "CIWQS Mandatory Minimum Penalty Report",
+    url: "https://ciwqs.waterboards.ca.gov/ciwqs/readOnly/CiwqsReportServlet?inCommand=reset&reportName=MMPReport",
+    pattern: /(?:CIWQS )?Mandatory Minimum Penalty Report/i,
+  },
+  {
+    name: "CIWQS Enforcement Reports",
+    url: "https://ciwqs.waterboards.ca.gov/ciwqs/readOnly/CiwqsReportServlet?reportName=GeoEnfSummary&inCommand=reset",
+    pattern: /CIWQS Enforcement Reports?/i,
+  },
   {
     name: "Permit Time Extensions page",
     url: "https://www.waterboards.ca.gov/waterrights/water_issues/programs/petitions/permit_time_extensions.html",

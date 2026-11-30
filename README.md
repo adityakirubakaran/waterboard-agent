@@ -92,6 +92,32 @@ question that decides a specific process, and never hands out a contact that can
   with its own search inside AHO documents, and links to CalWATRS Search Records & Documents and the Milestone Summary
   Report for record lookups.
 
+### Interview feedback (November 30, 2026)
+
+A city wastewater manager tried the agent on his own permit, fees and records. Navigation worked; specific
+questions did not (the permit "wasn't available", fees came back as "contact the Fee Branch", no comparison).
+
+- **Named permits and orders** (`lib/documents.ts`): an order number in the conversation (R3-2024-0001, WQ 2013-0001-DWQ)
+  is searched inside that order's own files (address filter by regional board folder and each file-naming style),
+  and those passages lead the excerpts, labelled "From Order ...".
+- **What changed:** for "what changed from the previous permit", the current order's fact sheet is searched for its
+  account of the previous Order, the replaced order is found from its own words ("this Order supersedes Order
+  R3-2014-0033") and searched too; the model lists the changes those passages state, as cited bullets.
+- **Fee estimates** (`lib/fees.ts`): for wastewater / NPDES fee questions, the FY 2026-27 schedule's formula
+  ($3,630 + $6,418 per mgd of permitted flow, plus pretreatment and recycled water surcharges) is worked out in code
+  from the flow the visitor gives or the permit states. For San Luis Obispo's plant it gives $51,087.20; the city's
+  latest annual invoice is $51,087. Without a flow, the agent gives the formula and asks for the order number or flow.
+- **Invoices** (`lib/invoices.ts`): an invoice number or WDID (typed, or printed in the named permit for a fee
+  question) is looked up live in the public Storm Water and Wastewater Permit Fee Invoice Information search, so the
+  agent can say what an invoice is for and show the facility's recent annual fees.
+- **Fee contacts:** stormwater fees SWFees@, non-stormwater (wastewater, NPDES, WDR) fees FeeBranch@ (the card had
+  only SWFees@, which the interviewee rightly read as a stormwater contact).
+- **Violation history:** a CIWQS public reports card and links (Violation Reports, Facility At-a-Glance by WDID,
+  Mandatory Minimum Penalty Report), with what to select. Counting violations across years needs CIWQS data access.
+- **Summaries when asked:** up to 6 cited bullets for "summarize" or "what changed" (both interviews: link the
+  source, but summarize historical documents when asked).
+- **WWTP / reciprocity:** "WWTP" and "reciprocity" map to the wastewater operator program's Examination Waiver.
+
 | Rubric item | Where it's handled |
 |---|---|
 | Cited | Every `answered` reply must cite a passage; the chat shows the page link (PDFs open at the cited page). |

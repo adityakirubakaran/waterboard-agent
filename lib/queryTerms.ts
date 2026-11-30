@@ -18,6 +18,11 @@ const TERMS: [RegExp, string][] = [
   [/\b(?:written|public) comments?\b/i, "comment letters commentletters agenda deadline"],
   [/\bwater quality (?:rules|standards|regulations)\b/i, "Basin Plan water quality control plan"],
   [/\b(?:my|our)\b.*\b(?:status|processed|owe|balance|account|application)\b/i, "program contact phone email"],
+  // from the November 30 interview: "WWTP licensing", "reciprocity", invoices, violation history
+  [/\bwwtp\b/i, "wastewater treatment plant operator"],
+  [/\breciprocity\b/i, "examination waiver"],
+  [/\binvoices?\b/i, "fee invoice information WDID"],
+  [/\bviolations?\b.*\b(?:history|how many|count|since|from \d{4})\b|\bhow many violations\b/i, "CIWQS violation reports facility at-a-glance"],
 ];
 
 export function officialTermsQuery(question: string): string | undefined {
