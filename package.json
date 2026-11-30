@@ -16,7 +16,8 @@
     "test": "tsx --test tests/*.test.ts",
     "crawl": "tsx scripts/crawl-site.ts",
     "conflicts": "tsx scripts/find-conflicts.ts",
-    "add-files": "tsx scripts/add-files.ts"
+    "add-files": "tsx scripts/add-files.ts",
+    "order-index": "tsx scripts/order-index.ts"
   },
   "dependencies": {
     "@fontsource/source-sans-3": "^5.3.1",

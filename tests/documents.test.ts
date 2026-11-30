@@ -8,9 +8,12 @@ import {
   findOrders,
   findWdid,
   findWdidsTyped,
+  buildOrderIndex,
   orderFilter,
+  orderOfFile,
   supersededOrder,
 } from "../lib/documents";
+import { orderFiles } from "../lib/orderFiles";
 import { feeEstimateHit, npdesFee } from "../lib/fees";
 import { INVOICE_SEARCH_URL, invoiceHit, lookupInvoices, parseInvoiceRows, type InvoiceRow } from "../lib/invoices";
 import { matchPrograms } from "../lib/programs";
@@ -136,6 +139,107 @@ test("a named order is searched inside its own file, and 'what changed' also sea
   assert.match(r.hits[0].chunk.heading ?? "", /From Order R3-2024-0001, the current order/);
   assert.ok(r.hits.some((h) => /the order that R3-2024-0001 replaced/.test(h.chunk.heading ?? "")));
   assert.ok((r.timings.docRows ?? 0) >= 3);
+});
+
+// The whole file, as the index stores it: passage n of a file has id "<file id>-n".
+const fileOf = (url: string, texts: Record<number, string>, n: number): Hit[] =>
+  Array.from({ length: n }, (_, i) => mk(`${url}-${i + 1}`, url, texts[i + 1] ?? `Page text ${i + 1} about discharge monitoring and reporting.`, Math.floor(i / 3) + 1));
+
+test("a named order is read whole by id, so it is found even when the filtered search returns nothing", async () => {
+  const read: string[] = [];
+  const r = await searchAll(
+    [
+      { role: "user", content: "Help me find R3-2024-0001 (NPDES permit for the City of San Luis Obispo)" },
+      { role: "assistant", content: "Order R3-2024-0001 is the permit for the Water Resource Recovery Facility." },
+      { role: "user", content: "Tell me what changed between this NPDES permit and the previous permit" },
+    ],
+    {
+      corpus,
+      rewrite: false,
+      // what Upstash did on 11/30/2026: a filter matching one file's passages came back empty
+      vectorSearch: async (_qs, _k, o) => (o?.filter ? [] : [mk("noise", `${WB}/centralvalley/x.pdf`, "unrelated wastewater order")]),
+      docFetch: async (url) => {
+        read.push(url);
+        if (url === CURRENT)
+          return fileOf(
+            CURRENT,
+            {
+              1: "ORDER R3-2024-0001 NPDES NO. CA0049224 WASTE DISCHARGE REQUIREMENTS FOR THE CITY OF SAN LUIS OBISPO WATER RESOURCE RECOVERY FACILITY",
+              40: "IT IS HEREBY ORDERED that this Order supersedes Order R3 - 2014 - 0033 , except for enforcement purposes",
+              52: "Table 4. Effluent Limitations. Ammonia average monthly 2.1 mg/L maximum daily 5.3 mg/L",
+            },
+            112,
+          );
+        if (url === OLD) return fileOf(OLD, { 1: "ORDER NO. R3-2014-0033 NPDES NO. CA0049224", 30: "Effluent Limitations. Ammonia average monthly 3.0 mg/L maximum daily 7.9 mg/L" }, 134);
+        return [];
+      },
+    },
+  );
+  assert.deepEqual(read, [CURRENT, OLD], "the current order, then the one it replaced");
+  assert.equal(r.docs?.previous?.id, "R3-2014-0033", "found in passage 40, which no search returned");
+  const current = r.hits.filter((h) => /From Order R3-2024-0001, the current order/.test(h.chunk.heading ?? "")).map((h) => h.chunk.text);
+  const before = r.hits.filter((h) => /the order that R3-2024-0001 replaced/.test(h.chunk.heading ?? "")).map((h) => h.chunk.text);
+  assert.match(current[0], /^ORDER R3-2024-0001/, "the order's first passage (who, which permit) comes first");
+  assert.ok(current.some((t) => /Ammonia average monthly 2\.1/.test(t)), "the current limits");
+  assert.ok(before.some((t) => /Ammonia average monthly 3\.0/.test(t)), "the old limits, to compare");
+  assert.equal(r.timings.docRead, 112 + 134);
+});
+
+test("the permitted flow and WDID are read from anywhere in the named permit", async () => {
+  let shown = "";
+  const model: ModelCall = async (_s, contents) => {
+    shown = contents[contents.length - 1].text;
+    return { text: JSON.stringify({ status: "answered", answer: "About $51,087 [E1].", citations: ["E1"] }) };
+  };
+  const looked: unknown[] = [];
+  await answerQuestion([{ role: "user", content: "What will the annual NPDES permit fee be for our wastewater plant, Order R3-2024-0001?" }], {
+    corpus,
+    model,
+    rewrite: false,
+    vectorSearch: async () => [],
+    docFetch: async (url) =>
+      url === CURRENT
+        ? fileOf(
+            CURRENT,
+            {
+              1: "ORDER R3-2024-0001 WASTE DISCHARGE REQUIREMENTS",
+              21: "The Discharger shall implement and enforce its approved POTW Pretreatment Program.",
+              94: "Table F - 1 . Facility Information WDID 3 400107001 Discharger City of San Luis Obispo",
+              111: "lbs/day = pollutant concentration (mg/L) * permitted flow ( 5. 4 MGD) * conversion factor (8.34)",
+            },
+            112,
+          )
+        : [],
+    invoiceLookup: async (q) => {
+      looked.push(q);
+      return [];
+    },
+  });
+  assert.match(shown, /\$3,630 \+ \$6,418 × 5\.4 = \$38,287\.20/);
+  assert.deepEqual(looked, [{ wdid: "3 400107001" }]);
+});
+
+test("the order index lists each order's own file before letters about it", () => {
+  const ok = (url: string, chunks: number) => ({ url: `${WB}/${url}`, status: "ok", chunks });
+  assert.equal(orderOfFile(`${WB}/centralcoast/board_decisions/adopted_orders/2014/2014_0033_order_tso.pdf`)?.id, "R3-2014-0033");
+  assert.equal(orderOfFile(`${WB}/centralvalley/board_decisions/adopted_orders/fresno/r5-2026-0017_wdrs.pdf`)?.id, "R5-2026-0017");
+  assert.equal(orderOfFile(`${WB}/board_decisions/adopted_orders/water_quality/2022/wqo_2022-0057-dwq.pdf`)?.id, "WQ 2022-0057-DWQ");
+  assert.equal(orderOfFile(`${WB}/centralcoast/water_issues/programs/tmdl/docs/resln_2014_0033.pdf`), undefined, "a bare year-number outside the order folders");
+  assert.equal(orderOfFile(`${WB}/drinking_water/pfas/order-dw-2025-0002-ddw-sources.xlsx`), undefined, "a spreadsheet is not the order");
+  const index = buildOrderIndex([
+    ok("centralcoast/board_decisions/adopted_orders/2014/2014_0033cover_letter.pdf", 4),
+    ok("centralcoast/board_decisions/adopted_orders/2014/2014_0033_order_tso.pdf", 134),
+    ok("centralvalley/board_decisions/adopted_orders/fresno/r5-2026-0017_mrp.pdf", 34),
+    ok("centralvalley/board_decisions/adopted_orders/fresno/r5-2026-0017_wdrs.pdf", 108),
+    { url: `${WB}/centralcoast/board_decisions/adopted_orders/2024/r3-2024-0001.pdf`, status: "error", chunks: 0 },
+  ]);
+  assert.deepEqual(index["R3-2014-0033"][0], ["centralcoast/board_decisions/adopted_orders/2014/2014_0033_order_tso.pdf", 134]);
+  assert.equal(index["R3-2024-0001"], undefined, "files that were not stored are left out");
+  const o = (id: string) => findOrders(id)[0];
+  assert.deepEqual(orderFiles(o("R3-2014-0033"), 2, index).map((f) => f.url.split("/").pop()), ["2014_0033_order_tso.pdf"], "not the cover letter");
+  assert.equal(orderFiles(o("R5-2026-0017"), 2, index).length, 2, "the WDRs and the monitoring program");
+  // the shipped index knows the San Luis Obispo permits
+  assert.match(orderFiles(o("R3-2024-0001"))[0].url, /adopted_orders\/2024\/r3-2024-0001\.pdf$/);
 });
 
 test("a wastewater fee question gets the worked estimate and the facility's invoices", async () => {

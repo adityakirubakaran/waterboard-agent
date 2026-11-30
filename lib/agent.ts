@@ -1,6 +1,8 @@
 import type { AgentAnswer, AnswerStatus, ChatMessage, CitedSource } from "./types";
-import { corpusAvailable, loadCorpus, normalize, retrieve, type Corpus, type Hit } from "./retrieval";
-import { upstashSearch, vectorConfigured, type VectorSearch } from "./vectorStore";
+import { corpusAvailable, loadCorpus, normalize, rankWithin, retrieve, type Corpus, type Hit } from "./retrieval";
+import { upstashDocFetch, upstashSearch, vectorConfigured, type DocFetch, type VectorSearch } from "./vectorStore";
+import { orderFiles } from "./orderFiles";
+import { tableRowsOnTopic } from "./tables";
 import { officialTermsQuery } from "./queryTerms";
 import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinking, withTimeout } from "./gemini";
 import { CONTACT_PAGE, REGIONAL_MAP, RESPONSE_SCHEMA, REWRITE_INSTRUCTION, systemInstruction } from "./prompt";
@@ -242,6 +244,10 @@ export interface Timings {
   /** Searches inside the permits or orders named in the conversation, and how many passages they added. */
   docMs?: number;
   docRows?: number;
+  /** Passages read by id from the named orders' files (the whole file, not a similarity search). */
+  docRead?: number;
+  /** Spreadsheet rows moved down because the question is not about that table, or an older copy of it. */
+  tableRowsDropped?: number;
   /** The live invoice lookup. */
   invoiceMs?: number;
   /** The search inside the matched programs' own pages, and how many of its passages were added. */
@@ -261,6 +267,8 @@ export interface AnswerOptions {
   rewrite?: QueryRewriter | false;
   /** Full-site index search; defaults to Upstash Vector when it is configured. Pass false to skip it. */
   vectorSearch?: VectorSearch | false;
+  /** Reading a whole file from the full-site index by id (a named permit, a fee schedule); same default. */
+  docFetch?: DocFetch | false;
   /** Program directory cards (where to apply, who to contact) alongside the search results; default true. */
   programCards?: boolean;
   /** Live lookup in the public fee invoice search; pass false to skip it (tests), or a stand-in. */
@@ -380,16 +388,23 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
   const lastTwo = userText.slice(-2).join(" ");
   out.feeAsk = FEE_WORDS.test(lastTwo) && NPDES_FEE_CONTEXT.test(userText.join(" "));
   const orders = conversationOrders(convo);
-  const docsP = search && orders.length ? searchOrders(search, orders, lastQ, COMPARE_QUESTION.test(lastQ), out.feeAsk, timings) : undefined;
+  const fetchDoc = !search || opts.docFetch === false ? undefined : opts.docFetch ?? (vectorConfigured() ? upstashDocFetch : undefined);
+  const docsP = search && orders.length ? searchOrders(search, fetchDoc, orders, lastQ, COMPARE_QUESTION.test(lastQ), out.feeAsk, timings) : undefined;
   const drill: Promise<Hit[]> =
     search && FEE_QUESTION.test(lastQ)
       ? fullA.then(async (a) => {
           const feeDocs = [...new Set((a ?? []).slice(0, 8).map((h) => h.chunk.url.split("#")[0]))].filter((u) => FEE_DOC.test(u)).slice(0, 2);
           if (!feeDocs.length) return [];
           const d0 = performance.now();
+          // the filtered search finds rows that mean the same thing; reading the whole schedule by id and
+          // scoring its rows by keyword finds the exact row even when the filtered search comes back empty
+          const q = official ?? base;
           const inDoc = await Promise.all(
             feeDocs.map((u) =>
-              search([official ?? base], 3, { filter: `url = '${u.replace(/'/g, "\\'")}'`, timeoutMs: 5000 }).catch(() => [] as Hit[]),
+              Promise.all([
+                search([q], 3, { filter: `url = '${u.replace(/'/g, "\\'")}'`, timeoutMs: 5000 }).catch(() => [] as Hit[]),
+                fetchDoc ? withTimeout(fetchDoc(u, 200).then((all) => rankWithin(all, [q], 3)), 4000, [] as Hit[]) : Promise.resolve([] as Hit[]),
+              ]).then(([a, b]) => [...a, ...b]),
             ),
           );
           timings.feeDrillMs = Math.round(performance.now() - d0);
@@ -445,7 +460,14 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
   }
   const [a, b] = await Promise.all([fullA, fullB]);
   const fullLists = [a, b].filter((x): x is Hit[] => Boolean(x));
-  const fullSite = fullLists.length ? mergeHits(fullLists, 40, 6) : undefined;
+  let fullSite = fullLists.length ? mergeHits(fullLists, 40, 6) : undefined;
+  // Spreadsheet rows ("County: FRESNO; Water System Name: ...") match any question that names a place. Keep
+  // them only when the question is about that table, and only from its newest monthly copy.
+  if (fullSite) {
+    const t = tableRowsOnTopic(fullSite, userText.join(" "));
+    fullSite = t.hits;
+    if (t.dropped) timings.tableRowsDropped = t.dropped;
+  }
   if (search && !fullSite && errors.length) {
     out.fullSiteError = errors[0];
     console.warn("[agent] full-site search failed, using the snapshot only:", out.fullSiteError);
@@ -498,13 +520,24 @@ function labelled(h: Hit, label: string): Hit {
   return { ...h, chunk: { ...h.chunk, heading: h.chunk.heading ? `${label}; ${h.chunk.heading}` : label } };
 }
 
+/** Words of the passages that set a permit's limits, its account of the order it replaced, and its fee facts. */
+const LIMIT_TERMS = "effluent limitations average monthly maximum daily instantaneous final effluent limitations table";
+const CHANGE_TERMS = "previous Order supersedes superseded changes new not retained removed backsliding reissuance";
+const FEE_FACT_TERMS = "permitted flow design flow capacity MGD WDID approved pretreatment program recycled water production";
+
 /**
- * Search inside the files of the orders named in the conversation. For "what changed" questions, also search the
- * current order's fact sheet for its account of the previous order, find which order it replaced ("this Order
- * supersedes Order R3-2014-0033"), and search inside that one too.
+ * Read the files of the orders named in the conversation and pick the passages that answer the question.
+ *
+ * Each named order's file is read whole from the index by id (data/orders.json says which files hold it), and
+ * its passages are scored by keyword, so the permit is found every time, whatever the question's wording.
+ * For "what changed" questions the order it replaced is found in its own words ("this Order supersedes Order
+ * R3 - 2014 - 0033") and read the same way, so the answer can set the two orders' limits side by side. A
+ * similarity search limited to the order's files still runs alongside (and alone when the order is not in
+ * data/orders.json), but it is not relied on: with a filter that matches so few passages it often returns none.
  */
 async function searchOrders(
   search: VectorSearch,
+  fetchDoc: DocFetch | undefined,
   orders: OrderRef[],
   question: string,
   compare: boolean,
@@ -512,24 +545,55 @@ async function searchOrders(
   timings: Timings,
 ): Promise<NonNullable<SearchResult["docs"]>> {
   const d0 = performance.now();
-  const inside = (o: OrderRef, qs: string[], k: number) =>
-    search(qs, k, { filter: orderFilter(o), timeoutMs: 3000 })
+  const dense = (o: OrderRef, qs: string[], k: number) =>
+    search(qs, k, { filter: orderFilter(o), timeoutMs: 4000 })
       .then((r) => r.slice(0, k * Math.max(1, qs.length)))
       .catch(() => [] as Hit[]);
+  const read = async (o: OrderRef): Promise<Hit[]> => {
+    if (!fetchDoc) return [];
+    const files = orderFiles(o);
+    const parts = await Promise.all(files.map((f) => withTimeout(fetchDoc(f.url, Math.min(200, f.passages + 5)), 4000, [] as Hit[])));
+    return parts.flat();
+  };
   const current = orders[0];
-  const [asked, other, changes, feeFacts] = await Promise.all([
-    inside(current, [question], compare ? 3 : 5),
-    orders[1] && !compare ? inside(orders[1], [question], 3) : Promise.resolve([] as Hit[]),
-    compare ? inside(current, CHANGE_QUERIES, 2) : Promise.resolve([] as Hit[]),
-    feeAsk ? inside(current, ["permitted flow design flow capacity MGD WDID approved pretreatment program recycled water production"], 4) : Promise.resolve([] as Hit[]),
+  const [all, asked, other] = await Promise.all([
+    read(current),
+    dense(current, [question], compare ? 3 : 4),
+    orders[1] && !compare ? dense(orders[1], [question], 3) : Promise.resolve([] as Hit[]),
   ]);
-  const currentRows = [...asked, ...changes, ...feeFacts];
+  let passagesRead = all.length;
+
   let previous: OrderRef | undefined;
   let before: Hit[] = [];
-  if (compare) {
-    previous = supersededOrder(currentRows.map((h) => h.chunk.text), current) ?? (orders[1]?.id !== current.id ? orders[1] : undefined);
-    if (previous) before = await inside(previous, [question, "effluent limitations and requirements"], 3);
+  let changes: Hit[] = [];
+  let feeFacts: Hit[] = [];
+  if (all.length) {
+    if (compare) previous = supersededOrder(all.map((h) => h.chunk.text), current);
+    // the first passage names the discharger, the order and its dates
+    const prevWords = previous ? ` ${previous.id} ${previous.year}-${previous.num}` : "";
+    if (compare) changes = rankWithin(all, [CHANGE_TERMS + prevWords, LIMIT_TERMS], 3);
+    if (feeAsk) feeFacts = rankWithin(all, [FEE_FACT_TERMS], 3);
+  } else {
+    const [c, f] = await Promise.all([
+      compare ? dense(current, CHANGE_QUERIES, 2) : Promise.resolve([] as Hit[]),
+      feeAsk ? dense(current, [FEE_FACT_TERMS], 4) : Promise.resolve([] as Hit[]),
+    ]);
+    changes = c;
+    feeFacts = f;
+    if (compare) previous = supersededOrder([...asked, ...c, ...f].map((h) => h.chunk.text), current);
   }
+  const currentRows = all.length ? all : [...asked, ...changes, ...feeFacts];
+  if (compare) {
+    previous ??= orders[1]?.id !== current.id ? orders[1] : undefined;
+    if (previous) {
+      const prevAll = await read(previous);
+      passagesRead += prevAll.length;
+      before = prevAll.length
+        ? [...prevAll.slice(0, 1), ...rankWithin(prevAll, [question, LIMIT_TERMS], 2)]
+        : await dense(previous, [question, "effluent limitations and requirements"], 3);
+    }
+  }
+
   const seen = new Set<string>();
   const rows: Hit[] = [];
   const add = (list: Hit[], label: string, max: number) => {
@@ -543,11 +607,14 @@ async function searchOrders(
     }
   };
   const isCurrent = compare ? `From Order ${current.id}, the current order` : `From Order ${current.id}`;
-  add([...asked, ...changes], isCurrent, compare ? 8 : 4);
+  const askedHere = all.length ? rankWithin(all, [question], compare ? 2 : 3) : [];
+  // for "what changed", the order's account of the old order and its limits come before other matches
+  add(compare ? [...all.slice(0, 1), ...changes, ...asked, ...askedHere] : [...all.slice(0, 1), ...asked, ...askedHere], isCurrent, compare ? 8 : 5);
   add(feeFacts, isCurrent, 2);
-  if (previous) add(before, `From Order ${previous.id}, the order that ${current.id} replaced`, 4);
+  if (previous) add(before, `From Order ${previous.id}, the order that ${current.id} replaced`, 5);
   if (other.length) add(other, `From Order ${orders[1].id}`, 2);
   timings.docMs = Math.round(performance.now() - d0);
+  if (passagesRead) timings.docRead = passagesRead;
   return { orders, previous, rows, currentRows };
 }
 

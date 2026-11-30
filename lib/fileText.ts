@@ -60,11 +60,34 @@ type Cell = { text?: string; result?: unknown; richText?: { text: string }[]; hy
 function cellText(v: Cell): string {
   if (v === null || v === undefined) return "";
   if (v instanceof Date) return Number.isNaN(v.getTime()) ? "" : v.toISOString().slice(0, 10);
-  if (typeof v !== "object") return String(v).trim();
-  if (Array.isArray(v.richText)) return v.richText.map((r) => r.text).join("").trim();
-  if (v.text !== undefined) return String(v.text).trim();
+  if (typeof v !== "object") return String(v).replace(/\s+/g, " ").trim();
+  if (Array.isArray(v.richText)) return v.richText.map((r) => r.text).join("").replace(/\s+/g, " ").trim();
+  if (v.text !== undefined) {
+    const text = cellText(v.text as Cell);
+    // a link cell ("Program Link: Kings Water Alliance - Free Well Testing"): keep where it goes
+    const link = typeof v.hyperlink === "string" && /^https?:\/\//i.test(v.hyperlink) ? v.hyperlink : "";
+    return link && !text.includes(link) ? `${text} (${link})`.trim() : text;
+  }
   if (v.result !== undefined) return cellText(v.result as Cell);
   return "";
+}
+
+/** Cells merged across columns repeat the same value in each one; keep it once. */
+function dedupeMerged(vals: string[]): string[] {
+  return vals.map((v, i) => (v && i > 0 && vals.slice(0, i).includes(v) ? "" : v));
+}
+
+/**
+ * The header row: among the first rows, the first one with (nearly) as many distinct short labels as the
+ * best of them. A banner merged across the top ("START HERE", "This table includes...") has one value
+ * repeated, and an instructions row has long sentences, so neither is taken for the header.
+ */
+export function headerRow(rows: string[][], look = 12): number {
+  const labels = (r: string[]) => new Set(r.filter((v) => v && v.length <= 60)).size;
+  const first = rows.slice(0, look);
+  const best = Math.max(0, ...first.map(labels));
+  if (best < 2) return -1;
+  return first.findIndex((r) => labels(r) >= Math.max(2, Math.ceil(best * 0.75)));
 }
 
 /**
@@ -84,14 +107,19 @@ export async function sheetToDoc(buf: Buffer, path: string, maxRowsPerSheet = 60
     const rows: string[][] = [];
     ws.eachRow({ includeEmpty: false }, (row) => {
       if (rows.length > maxRowsPerSheet) return;
-      const vals = (row.values as Cell[]).slice(1).map(cellText);
+      const vals = dedupeMerged((row.values as Cell[]).slice(1).map(cellText));
       if (vals.some(Boolean)) rows.push(vals);
     });
     if (!rows.length) continue;
-    // the header is the first row with at least two filled cells
-    const h = rows.findIndex((r) => r.filter(Boolean).length >= 2);
-    const header = h >= 0 ? rows[h] : [];
+    const h = headerRow(rows);
+    // a long label ("Replacement Water Offered? *Note, most programs only...") is cut to its first part,
+    // since it is repeated on every row
+    const header = (h >= 0 ? rows[h] : []).map((v) => {
+      const short = v.replace(/\s*[*(].*$/, "");
+      return (short.length >= 3 ? short : v).slice(0, 60);
+    });
     blocks.push({ text: ws.name, level: 2 });
+    // rows above the header (a title, instructions) once each, as plain text
     for (const r of rows.slice(0, Math.max(0, h))) blocks.push({ text: r.filter(Boolean).join(" ") });
     for (const r of rows.slice(h + 1)) {
       const parts = r.map((v, i) => (v ? (header[i] ? `${header[i]}: ${v}` : v) : "")).filter(Boolean);

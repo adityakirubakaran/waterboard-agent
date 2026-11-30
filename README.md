@@ -97,12 +97,16 @@ question that decides a specific process, and never hands out a contact that can
 A city wastewater manager tried the agent on his own permit, fees and records. Navigation worked; specific
 questions did not (the permit "wasn't available", fees came back as "contact the Fee Branch", no comparison).
 
-- **Named permits and orders** (`lib/documents.ts`): an order number in the conversation (R3-2024-0001, WQ 2013-0001-DWQ)
-  is searched inside that order's own files (address filter by regional board folder and each file-naming style),
-  and those passages lead the excerpts, labelled "From Order ...".
-- **What changed:** for "what changed from the previous permit", the current order's fact sheet is searched for its
-  account of the previous Order, the replaced order is found from its own words ("this Order supersedes Order
-  R3-2014-0033") and searched too; the model lists the changes those passages state, as cited bullets.
+- **Named permits and orders** (`lib/documents.ts`, `lib/orderFiles.ts`): an order number in the conversation
+  (R3-2024-0001, WQ 2013-0001-DWQ) is looked up in `data/orders.json` (which files hold each of the 3,600 orders in
+  the index), and that file is read whole from the index by id; its passages are scored by keyword for the question
+  and lead the excerpts, labelled "From Order ...". (The first version used a similarity search limited to the
+  order's files. Upstash falls back to filtering after the search when a filter matches so few passages, so it often
+  returned nothing, and the live site asked "Which NPDES permit?" right after finding it.)
+- **What changed:** the replaced order is found in the current order's own words ("this Order supersedes Order
+  R3-2014-0033"), read the same way, and the two orders' effluent limitations are set side by side. Only the first
+  40 pages of each PDF are in the index (`maxPdfPages`), so the fact sheet's own list of changes is usually not;
+  the answer compares the limits and points to the fact sheet (Attachment F) for the full account.
 - **Fee estimates** (`lib/fees.ts`): for wastewater / NPDES fee questions, the FY 2026-27 schedule's formula
   ($3,630 + $6,418 per mgd of permitted flow, plus pretreatment and recycled water surcharges) is worked out in code
   from the flow the visitor gives or the permit states. For San Luis Obispo's plant it gives $51,087.20; the city's
@@ -180,6 +184,22 @@ It reads PDF (first 40 pages, like the crawler), Word `.docx`, Excel `.xlsx`/`.x
 names its columns; up to 1,000 passages a spreadsheet so long lists such as the 2026 impaired waters list stay
 searchable; code and lookup tabs are skipped) and saved pages. Old `.doc`/`.xls`, archives and scanned PDFs without
 a text layer are skipped. Files the crawl already stored are skipped unless `--all` is given.
+
+Spreadsheets need care, because a row names a county or a water system and so matches many questions:
+
+- **Header row:** the header is the first of the top rows with (nearly) as many distinct short labels as the best
+  of them, so a banner merged across the top ("START HERE ... This table includes ...") is not taken for it; cells
+  merged across columns are kept once, and link cells keep their address. The first version took the banner for
+  the header and repeated it on every row, so the well testing program directory could not be found by its name.
+  After this change, re-add the spreadsheets: `npm run add-files -- --kind sheet --all`.
+- **Monthly copies:** for spreadsheets posted under a dated name (the PFAS order's source lists, one a month), only
+  the newest is added, and older copies an earlier run added are removed from the index.
+- **At search time** (`lib/tables.ts`): rows stay in the results only when a word of the table's file, folder or
+  sheet names is in the question ("303(d) list", "well testing", "operator"), and only from the newest copy;
+  otherwise they move behind every other passage. Before this, 11 of the 14 passages for "a certified lab for well
+  water testing in Fresno County" were PFAS source lists that mention Fresno.
+- Word and Excel files the crawler had stored as unreadable text (it fetched them as pages) are re-added from the
+  file. `npm run add-files` also rebuilds `data/orders.json` (`npm run order-index` does only that).
 
 ## Choosing what's in the data store
 

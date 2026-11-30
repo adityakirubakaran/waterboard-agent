@@ -4,6 +4,9 @@
  */
 import * as cheerio from "cheerio";
 import { cleanText } from "./text";
+import { urlKey } from "./urlKey";
+
+export { urlKey };
 
 export interface Block {
   text: string;
@@ -288,18 +291,6 @@ export function extractLinks(html: string, baseUrl: string): FoundLink[] {
     out.push({ url: key, text: cleanText($(a).text()).slice(0, 200) });
   }
   return out;
-}
-
-/** A stable key for "is this the same page": https, www host, no trailing slash or index file, no fragment. */
-export function urlKey(raw: string): string {
-  try {
-    const u = new URL(raw);
-    const host = u.hostname.toLowerCase() === "waterboards.ca.gov" ? "www.waterboards.ca.gov" : u.hostname.toLowerCase();
-    const p = u.pathname.replace(/\/index\.(s?html?|php)$/i, "/").replace(/\/+$/, "");
-    return `${host}${p.toLowerCase()}${u.search}`;
-  } catch {
-    return raw;
-  }
 }
 
 /** Whether a linked URL is a page or PDF we can read (no searches, images, spreadsheets or archives). */

@@ -7,7 +7,7 @@
 const ROMAN = ["", "I", "II", "III", "IV", "V"];
 
 const TERMS: [RegExp, string][] = [
-  [/\b(?:tests?|exams?|testing)\b/i, "examination"],
+  [/\b(?:tests?|exams?|testing)\b/i, "examination"], // not for testing water itself, see WATER_TESTING
   [/\blicen[cs](?:e[sd]?|ing)\b/i, "certificate certification"],
   [/\b(?:how much|costs?|price[sd]?|pricing|charges?|expensive|fees?)\b/i, "fee schedule"],
   [/\b(?:sewage|sewer plant)\b/i, "wastewater"],
@@ -23,12 +23,22 @@ const TERMS: [RegExp, string][] = [
   [/\breciprocity\b/i, "examination waiver"],
   [/\binvoices?\b/i, "fee invoice information WDID"],
   [/\bviolations?\b.*\b(?:history|how many|count|since|from \d{4})\b|\bhow many violations\b/i, "CIWQS violation reports facility at-a-glance"],
+  // testing a well or tap water is not an operator exam
+  [/\bwells?\b.*\btest|\btest\w*\b.*\bwells?\b/i, "domestic well water testing program directory"],
+  [/\b(?:certified|accredited|state[- ]approved)\s+(?:labs?|laborator(?:y|ies))\b|\blabs?\b.*\b(?:test|testing|sample)\b/i, "ELAP accredited laboratory"],
 ];
+
+/** Testing water, a well or a sample: the operator-exam word "examination" would send the search astray. */
+const WATER_TESTING = /\b(?:wells?|labs?|laborator(?:y|ies)|samples?|sampling)\b|\b(?:water|tap) (?:testing|tests?)\b|\btest(?:ing)? (?:my |the |our )?(?:well|water|tap)\b/i;
 
 export function officialTermsQuery(question: string): string | undefined {
   const q = question.replace(/\s+/g, " ").trim();
   const add: string[] = [];
-  for (const [re, terms] of TERMS) if (re.test(q)) add.push(terms);
+  for (const [re, terms] of TERMS) {
+    if (!re.test(q)) continue;
+    if (terms === "examination" && WATER_TESTING.test(q)) continue;
+    add.push(terms);
+  }
   const words = new Set(q.toLowerCase().split(/\W+/));
   const extra = [...new Set(add.join(" ").split(" "))].filter((w) => !words.has(w.toLowerCase()));
   // wastewater grades are written "Grade II"; drinking water grades are T1-T5 and D1-D5

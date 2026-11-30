@@ -19,6 +19,7 @@
  */
 import "../lib/env";
 import { readCrawlState, summarize, writeCrawlState, type CrawlDoc, type CrawlState } from "../lib/crawlState";
+import { writeOrderIndex } from "./order-index";
 import { readDataStoreConfig } from "../lib/dataStoreConfig";
 import {
   boilerplateSet,
@@ -390,6 +391,8 @@ async function main() {
     // pages still being downloaded go back at the front of the saved queue, so a killed run loses nothing
     const snapshot: CrawlState = { ...st, frontier: [...inFlightUrls, ...st.frontier] };
     writeCrawlState(snapshot, summarize(snapshot, finished, stopReason), STATE_DIR);
+    // which files hold each order number, for reading a named permit by id (data/orders.json)
+    if (!STATE_DIR) writeOrderIndex();
   };
 
   const shouldStop = () => {

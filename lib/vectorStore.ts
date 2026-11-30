@@ -7,6 +7,7 @@ import crypto from "node:crypto";
 import { Index, QueryMode } from "@upstash/vector";
 import type { Hit } from "./retrieval";
 import type { Chunk } from "./types";
+import { urlKey } from "./urlKey";
 
 export interface VectorMeta {
   [key: string]: unknown;
@@ -135,36 +136,63 @@ export async function probeModes(q: string, capMs = 20000) {
   return Promise.all([one(QueryMode.HYBRID), one(QueryMode.DENSE), one(QueryMode.SPARSE), one("RECENT"), one("RECENT_DENSE")]);
 }
 
+/** A stored passage as the app's chunk type (undefined when it came back without text or metadata). */
+export function recordToChunk(r: QueryResult): Chunk | undefined {
+  const m = r.metadata;
+  if (!m || !r.data) return undefined;
+  return {
+    id: String(r.id),
+    sourceId: m.sourceId,
+    url: m.url,
+    title: m.title,
+    section: "",
+    format: m.format,
+    page: m.page,
+    heading: m.heading,
+    text: fromVectorData(r.data),
+    date: m.date,
+  };
+}
+
 /** Merge result lists by rank (reciprocal rank fusion). */
 export function fuseVectorLists(lists: QueryResult[][]): Hit[] {
   const fused = new Map<string, Hit>();
   for (const list of lists) {
     list.forEach((r, rank) => {
-      const m = r.metadata;
-      if (!m || !r.data) return;
       const id = String(r.id);
       const prev = fused.get(id);
       if (prev) {
         prev.score += 1 / (60 + rank + 1);
         return;
       }
-      const chunk: Chunk = {
-        id,
-        sourceId: m.sourceId,
-        url: m.url,
-        title: m.title,
-        section: "",
-        format: m.format,
-        page: m.page,
-        heading: m.heading,
-        text: fromVectorData(r.data),
-        date: m.date,
-      };
-      fused.set(id, { chunk, score: 1 / (60 + rank + 1) });
+      const chunk = recordToChunk(r);
+      if (chunk) fused.set(id, { chunk, score: 1 / (60 + rank + 1) });
     });
   }
   return [...fused.values()].sort((a, b) => b.score - a.score);
 }
+
+/** Every stored passage of one file, in reading order. */
+export type DocFetch = (url: string, max?: number) => Promise<Hit[]>;
+
+/**
+ * Read a file's passages by id instead of by similarity. Passage ids are the file's id plus a running number
+ * ("3f2a...-1", "3f2a...-2"), so one range request with that prefix returns the whole file. A similarity search
+ * limited to one file (a metadata filter) is not reliable for this: Upstash falls back to filtering the
+ * nearest passages after the search when a filter matches few of the 1.3 million passages, and then often
+ * returns nothing at all (seen on 11/30/2026 for "what changed" questions about Order R3-2024-0001).
+ */
+export const upstashDocFetch: DocFetch = async (url, max = 200) => {
+  const prefix = `${docId(urlKey(url))}-`;
+  const r = await vectorIndex().range({ cursor: 0, limit: max, prefix, includeData: true, includeMetadata: true });
+  const n = (id: string | number) => Number(String(id).slice(prefix.length)) || 0;
+  return (r.vectors as QueryResult[])
+    .sort((a, b) => n(a.id) - n(b.id))
+    .flatMap((v) => {
+      const chunk = recordToChunk(v);
+      return chunk ? [{ chunk, score: 0 }] : [];
+    });
+};
 
 /**
  * Query the index once per search query, all at once, and merge the lists. A query that is slow or fails is

@@ -24,7 +24,7 @@ export interface Hit {
 }
 
 /** BM25 over an inverted index (term -> documents), so it stays small and fast on large snapshots. */
-class Bm25 {
+export class Bm25 {
   private postings = new Map<string, { docs: number[]; tfs: number[] }>();
   private lens: Uint32Array;
   private avg = 0;
@@ -159,6 +159,29 @@ export function retrieve(corpus: Corpus, query: string | string[], opts: Retriev
     if (picked.length >= k) break;
   }
   return picked;
+}
+
+/**
+ * The best passages of one file for a few queries, by keyword score (BM25 over that file's passages only),
+ * each query's best first, without repeats. Used after reading a whole file by id: a permit named in the
+ * conversation, or a fee schedule, where the passage asked about can be one row of a long table.
+ */
+export function rankWithin(hits: Hit[], queries: string[], perQuery: number): Hit[] {
+  if (!hits.length) return [];
+  const bm = new Bm25(hits.map((h) => `${h.chunk.heading ?? ""}\n${h.chunk.text}`));
+  const seen = new Set<number>();
+  const out: Hit[] = [];
+  for (const q of queries) {
+    let n = 0;
+    for (const r of bm.search(tokenizeQuery(q), perQuery + seen.size)) {
+      if (n >= perQuery) break;
+      if (seen.has(r.index)) continue;
+      seen.add(r.index);
+      out.push({ ...hits[r.index], score: r.score });
+      n++;
+    }
+  }
+  return out;
 }
 
 export function normalize(v: number[] | Float32Array): Float32Array {

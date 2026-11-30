@@ -13,6 +13,12 @@
  *   npm run add-files -- --dir path/to/files       another folder (default data/server-files)
  *   npm run add-files -- --all                     also re-add files the crawl already stored
  *   npm run add-files -- --limit 20                only the first 20 files (a quick check)
+ *   npm run add-files -- --kind sheet --all        re-add every spreadsheet (after a change to how they are read)
+ *
+ * Spreadsheets posted every month under a dated name (order-dw-2025-0002-ddw-sources-20260611-update.xlsx)
+ * keep only the newest copy; older copies are left out, and removed from the index if an earlier run added
+ * them. Word and Excel files the crawler stored as unreadable text are re-added from the file. At the end,
+ * data/orders.json (which files hold each order) is rebuilt.
  *
  * The folder mirrors the site: data/server-files/drinking_water/certlic/... is
  * https://www.waterboards.ca.gov/drinking_water/certlic/...
@@ -26,6 +32,8 @@ import { urlKey, type Passage } from "../lib/extract";
 import { Fetcher } from "../lib/fetchDoc";
 import { docxToDoc, fileKind, htmlFileToDoc, pdfPagesToDoc, sheetToDoc, type FileDoc } from "../lib/fileText";
 import { docId, toVectorData, vectorConfigured, vectorIndex, type VectorMeta } from "../lib/vectorStore";
+import { datedFamily } from "../lib/tables";
+import { writeOrderIndex } from "./order-index";
 
 const args = process.argv.slice(2);
 const flag = (n: string) => args.includes(n);
@@ -39,6 +47,7 @@ const DRY = flag("--dry-run");
 const ALL = flag("--all");
 const LIMIT = Number(opt("--limit") ?? Infinity);
 const STATE_DIR = opt("--state-dir");
+const KIND = opt("--kind");
 const SITE = "https://www.waterboards.ca.gov/";
 const UPSERT_BATCH = 32;
 const MAX_PENDING = 20_000;
@@ -67,6 +76,30 @@ export function walk(dir: string, rel = ""): string[] {
 export function siteUrl(rel: string): string {
   return SITE + rel.split(/[\\/]/).map(encodeURIComponent).join("/");
 }
+
+/**
+ * Older monthly copies of a spreadsheet: for files whose names differ only by a date, every one but the newest.
+ */
+export function olderCopies(rels: string[]): Set<string> {
+  const newest = new Map<string, string>();
+  const fams = new Map<string, { key: string; date: string }>();
+  for (const rel of rels) {
+    if (fileKind(rel) !== "sheet") continue;
+    const f = datedFamily(rel);
+    if (!f) continue;
+    fams.set(rel, f);
+    if (f.date > (newest.get(f.key) ?? "")) newest.set(f.key, f.date);
+  }
+  return new Set([...fams].filter(([, f]) => newest.get(f.key) !== f.date).map(([rel]) => rel));
+}
+
+/** The crawler fetched some Word and Excel files as if they were pages and stored unreadable text. */
+export function crawlerCouldNotRead(kind: string | undefined, entry: { title?: string; url: string } | undefined): boolean {
+  return (kind === "doc" || kind === "sheet") && Boolean(entry) && (!entry!.title || entry!.title === entry!.url || /^https?:\/\//.test(entry!.title));
+}
+
+/** Ids of a file's passages from..to (1-based, inclusive). */
+const passageIds = (sid: string, from: number, to: number) => Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => `${sid}-${from + i}`);
 
 async function read(file: string, rel: string, fetcher: Fetcher, boiler?: Set<string>): Promise<FileDoc> {
   const buf = fs.readFileSync(file);
@@ -112,7 +145,8 @@ async function main() {
   });
 
   const files = walk(DIR);
-  const counts = { files: files.length, read: 0, already: 0, unsupported: 0, empty: 0, failed: 0, passages: 0 };
+  const older = olderCopies(files);
+  const counts = { files: files.length, read: 0, already: 0, unsupported: 0, empty: 0, failed: 0, passages: 0, olderCopies: 0, removed: 0 };
   const byKind: Record<string, { files: number; passages: number }> = {};
   let pending: { id: string; data: string; metadata: VectorMeta }[] = [];
 
@@ -148,9 +182,24 @@ async function main() {
       counts.unsupported++;
       continue;
     }
+    if (KIND && kind !== KIND) continue;
     const url = siteUrl(rel);
     const key = urlKey(url);
-    if (!ALL && state?.docs[key]?.status === "ok") {
+    const entry = state?.docs[key];
+    if (older.has(rel)) {
+      // an older monthly copy: leave it out, and take it out of the index if an earlier run added it
+      counts.olderCopies++;
+      if (entry?.status === "ok" && entry.chunks) {
+        counts.removed += entry.chunks;
+        if (index) await index.delete(passageIds(docId(key), 1, entry.chunks));
+        if (state && !DRY) {
+          state.docs[key] = { ...entry, status: "skipped", chunks: 0, error: "older copy of a monthly spreadsheet", at: new Date().toISOString() };
+          state.passages -= entry.chunks;
+        }
+      }
+      continue;
+    }
+    if (!ALL && entry?.status === "ok" && !crawlerCouldNotRead(kind, entry)) {
       counts.already++;
       continue;
     }
@@ -182,6 +231,13 @@ async function main() {
     }
     counts.passages += passages.length;
     byKind[kind] = { files: (byKind[kind]?.files ?? 0) + 1, passages: (byKind[kind]?.passages ?? 0) + passages.length };
+    // a re-added file with fewer passages than before: remove the ones past its new end
+    const before = entry?.status === "ok" ? entry.chunks ?? 0 : 0;
+    if (index && before > passages.length) {
+      await flush();
+      await index.delete(passageIds(sid, passages.length + 1, before));
+      counts.removed += before - passages.length;
+    }
     if (state && !DRY) {
       const prev = state.docs[key]?.status === "ok" ? state.docs[key].chunks : 0;
       state.docs[key] = { url, status: "ok", chunks: passages.length, title: doc.title, date: doc.date, format, at: new Date().toISOString() };
@@ -191,11 +247,18 @@ async function main() {
     if (counts.read % 25 === 0) console.log(`[add-files] ${counts.read} files read, ${counts.passages.toLocaleString()} passages`);
   }
   await flush();
-  if (state && !DRY) writeCrawlState(state, summarize(state, false, "added server files"), STATE_DIR);
+  if (state && !DRY) {
+    writeCrawlState(state, summarize(state, false, "added server files"), STATE_DIR);
+    if (!STATE_DIR) {
+      const n = writeOrderIndex();
+      if (n) console.log(`[add-files] data/orders.json lists the files of ${n.toLocaleString()} orders`);
+    }
+  }
 
   console.log(
-    `[add-files] ${DRY ? "dry run: " : ""}${counts.read} files read (${counts.already} already in the index, ${counts.unsupported} other file types, ${counts.empty} without text, ${counts.failed} could not be read)`,
+    `[add-files] ${DRY ? "dry run: " : ""}${counts.read} files read (${counts.already} already in the index, ${counts.unsupported} other file types, ${counts.empty} without text, ${counts.failed} could not be read, ${counts.olderCopies} older monthly copies left out)`,
   );
+  if (counts.removed) console.log(`[add-files] ${DRY ? "would remove" : "removed"} ${counts.removed.toLocaleString()} passages (older monthly copies, and the old end of re-added files)`);
   for (const [k, v] of Object.entries(byKind)) console.log(`  ${k}: ${v.files} files, ${v.passages.toLocaleString()} passages`);
   console.log(`[add-files] ${DRY ? "would add" : "added"} ${counts.passages.toLocaleString()} passages`);
   if (index) {
