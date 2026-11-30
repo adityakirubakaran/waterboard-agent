@@ -2,9 +2,9 @@
   "startedAt": "2026-10-26T01:00:10.031Z",
   "updatedAt": "2026-10-27T00:18:22.864Z",
   "runs": 5,
-  "docsOk": 53576,
+  "docsOk": 53566,
   "docsFailed": 11081,
-  "passages": 1303991,
+  "passages": 1295249,
   "frontier": 95634,
   "finished": false,
   "stoppedBecause": "added server files"
