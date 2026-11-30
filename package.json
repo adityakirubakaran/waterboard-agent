@@ -15,7 +15,8 @@
     "ask": "tsx scripts/ask.ts",
     "test": "tsx --test tests/*.test.ts",
     "crawl": "tsx scripts/crawl-site.ts",
-    "conflicts": "tsx scripts/find-conflicts.ts"
+    "conflicts": "tsx scripts/find-conflicts.ts",
+    "add-files": "tsx scripts/add-files.ts"
   },
   "dependencies": {
     "@fontsource/source-sans-3": "^5.3.1",
@@ -31,6 +32,8 @@
     "@types/react": "19.1.17",
     "@types/react-dom": "19.1.11",
     "cheerio": "^1.2.0",
+    "exceljs": "^4.4.0",
+    "mammoth": "^1.13.0",
     "tsx": "^4.23.15",
     "typescript": "5.9.3",
     "unpdf": "^1.9.1"

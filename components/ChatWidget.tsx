@@ -54,10 +54,19 @@ function isPdf(url: string) {
   return /\.pdf(#|$)/i.test(url);
 }
 
+/** The badge for a source: PDF, Word, Excel or a web page. */
+function docBadge(url: string): { label: string; cls: string } {
+  if (isPdf(url)) return { label: "PDF", cls: " doc-pdf" };
+  if (/\.docx?(#|$)/i.test(url)) return { label: "Word", cls: " doc-word" };
+  if (/\.xls[xm]?(#|$)/i.test(url)) return { label: "Excel", cls: " doc-excel" };
+  return { label: "Page", cls: "" };
+}
+
 function DocLabel({ s }: { s: Source }) {
+  const badge = docBadge(s.url);
   return (
     <>
-      <span className={`doc-badge${isPdf(s.url) ? " doc-pdf" : ""}`}>{isPdf(s.url) ? "PDF" : "Page"}</span>
+      <span className={`doc-badge${badge.cls}`}>{badge.label}</span>
       <span className="doc-title">
         {s.title}
         {s.page && s.page > 1 ? <span className="doc-page">, page {s.page}</span> : null}
@@ -78,7 +87,7 @@ function Sources({ sources, status }: { sources: Source[]; status?: string }) {
     <div className="msg-sources">
       {main && (
         <a className="source-main" href={main.url} target="_blank" rel="noopener noreferrer">
-          <span className="source-main-label">Read it on the official {isPdf(main.url) ? "document" : "page"}</span>
+          <span className="source-main-label">Read it on the official {docBadge(main.url).label === "Page" ? "page" : "document"}</span>
           <span className="source-main-doc">
             <DocLabel s={main} />
           </span>

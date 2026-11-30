@@ -1076,6 +1076,14 @@ img {
   background: #fbe9e7;
   color: #9b2c1f;
 }
+.doc-word {
+  background: #e7eefb;
+  color: #1f4e9b;
+}
+.doc-excel {
+  background: #e6f4ea;
+  color: #1e6b35;
+}
 .doc-page {
   color: var(--wb-muted);
 }

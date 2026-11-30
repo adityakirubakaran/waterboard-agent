@@ -164,6 +164,23 @@ Pages come before PDFs in each run, and forms, fee schedules, FAQs and guides be
 Cost: storage is $0.25/GB and searches $0.40 per 100,000 on Upstash pay-as-you-go; each chat question makes up to
 four searches. Upstash's pricing page does not list a separate charge for its hosted embedding model.
 
+### Files from the Water Boards' server (`npm run add-files`)
+
+The Water Boards sent a copy of the 5,000 most-used files on waterboards.ca.gov (over 96% of site traffic,
+`swrcb-top5000.tgz`). About 500 of its documents were not in the index: the crawl stopped at its passage limit
+before reaching them, could not download them, or never found them, and it never read Word or Excel files.
+
+1. Unpack the new documents into `data/server-files/` (gitignored), keeping the site's folder layout
+   (`data/server-files/drinking_water/...` is `https://www.waterboards.ca.gov/drinking_water/...`).
+2. `npm run add-files -- --dry-run` reads every file and prints how many passages it would add.
+3. `npm run add-files` (with `UPSTASH_VECTOR_REST_URL` and `UPSTASH_VECTOR_REST_TOKEN` in `.env.local`) adds them
+   with the crawler's passage size and ids, and records them in `data/crawl/` so later crawls skip them.
+
+It reads PDF (first 40 pages, like the crawler), Word `.docx`, Excel `.xlsx`/`.xlsm` (each row becomes a line that
+names its columns; up to 1,000 passages a spreadsheet so long lists such as the 2026 impaired waters list stay
+searchable; code and lookup tabs are skipped) and saved pages. Old `.doc`/`.xls`, archives and scanned PDFs without
+a text layer are skipped. Files the crawl already stored are skipped unless `--all` is given.
+
 ## Choosing what's in the data store
 
 Edit `data/data-store.json` and push; the "Build data store" action rebuilds the snapshot and Vercel redeploys.

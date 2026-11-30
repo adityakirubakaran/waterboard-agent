@@ -184,7 +184,15 @@ export function formatExcerpts(corpus: Corpus | undefined, hits: Hit[]): string 
       const c = h.chunk;
       const date = c.date ?? corpus?.sourcesById.get(c.sourceId)?.pageLastUpdated;
       const directory = c.sourceId === "program-directory";
-      const where = directory ? "program directory" : c.format === "pdf" ? `PDF, page ${c.page ?? 1}` : "web page";
+      const where = directory
+        ? "program directory"
+        : c.format === "pdf"
+          ? `PDF, page ${c.page ?? 1}`
+          : /\.docx?$/i.test(c.url)
+            ? "Word document"
+            : /\.xls[xm]?$/i.test(c.url)
+              ? "spreadsheet"
+              : "web page";
       const dated = date && !directory ? `; date printed on it: ${date}` : "";
       const y = years[i];
       const older = y !== undefined && newest - y >= 2 ? `\nOLDER DOCUMENT (${y}): newer excerpts in this set win for contacts, addresses, ways to submit and deadlines.` : "";
