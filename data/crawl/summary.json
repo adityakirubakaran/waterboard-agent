@@ -2,10 +2,10 @@
   "startedAt": "2026-10-26T01:00:10.031Z",
   "updatedAt": "2026-10-27T00:18:22.864Z",
   "runs": 5,
-  "docsOk": 53100,
-  "docsFailed": 11093,
-  "passages": 1250096,
+  "docsOk": 53576,
+  "docsFailed": 11081,
+  "passages": 1303991,
   "frontier": 95634,
   "finished": false,
-  "stoppedBecause": "reached maxPassages (1250000)"
+  "stoppedBecause": "added server files"
 }
