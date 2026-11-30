@@ -121,6 +121,20 @@ questions did not (the permit "wasn't available", fees came back as "contact the
 - **Summaries when asked:** up to 6 cited bullets for "summarize" or "what changed" (both interviews: link the
   source, but summarize historical documents when asked).
 - **WWTP / reciprocity:** "WWTP" and "reciprocity" map to the wastewater operator program's Examination Waiver.
+- **Fee estimate from the permit itself:** only the first 40 pages of a permit are in the index, and the flow the
+  fee formula needs is stated there as a discharge prohibition ("The average dry weather daily discharge flow shall
+  not exceed 5.4 million gallons per day"), which is now read; the pretreatment phrase may break across lines.
+
+After the live test runs of November 30 (`lib/programs.ts`, each checked on the live page that day):
+
+- **Always a contact:** a "can't find it" answer with no email or phone gets the matched program's contact line
+  added in code, with a link to the program page (the Clean Water SRF balance question had "contact the program
+  directly" and no address).
+- **Cards:** written comments for State Water Board meetings (commentletters@, and that each agenda sets its own
+  noon deadline); the Clean Water SRF application's four packages; what a water right petition can and cannot change
+  (not the source, quantity, season or priority date); the January 31, 2027 deadline for 2026 annual water use reports.
+- **Clarifying questions** no longer list the permits they are choosing between ("the Industrial General Permit
+  covers... while the Construction General Permit..."); the answer choices describe the visitor's situation.
 
 | Rubric item | Where it's handled |
 |---|---|

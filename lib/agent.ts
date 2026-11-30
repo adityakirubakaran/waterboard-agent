@@ -779,8 +779,24 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   answer = stripped.text;
   if (stripped.removed.length) guardrail = [guardrail, `removed-urls:${stripped.removed.length}`].filter(Boolean).join(",");
 
-  const sources =
-    (status === "not_found" || status === "out_of_scope") && cited.length === 0 ? FIXED_REFERRALS : cited;
+  let contactSource: CitedSource | undefined;
+  // Knows its limits / hands off: an answer that says it can't find or see something must say who to ask. When
+  // the model gave no email or phone, add the matched program's contact line (from its verified card).
+  if (status === "not_found" && !/@[\w.-]+\.(?:gov|org|com)|\(?\d{3}\)?[ .-]\d{3}-\d{4}/.test(answer)) {
+    const card = cards.find((c) => /Contact:/.test(c.chunk.text));
+    const line = card?.chunk.text.match(/Contact:\s*(.+?)\.(?=\s|$)/)?.[1];
+    if (card && line) {
+      answer = `${answer}\n\nContact: ${line}.`;
+      contactSource = sourceLink(card);
+      guardrail = [guardrail, "added-contact"].filter(Boolean).join(",");
+    }
+  }
+
+  const handOff = (status === "not_found" || status === "out_of_scope") && cited.length === 0;
+  const sources = [
+    ...(contactSource && !cited.some((c) => c.url === contactSource!.url) ? [contactSource] : []),
+    ...(handOff ? FIXED_REFERRALS : cited),
+  ];
   const options = status === "clarify" ? cleanList(parsed.options, 4, 60) : [];
   const followUps = status === "clarify" || guardrail === "answered-without-citation" ? [] : cleanList(parsed.follow_ups, 3);
   timings.totalMs = Math.round(performance.now() - t0);

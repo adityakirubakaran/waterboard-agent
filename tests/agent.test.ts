@@ -56,7 +56,7 @@ test("an 'answered' reply with no valid citation is replaced by a hand-off", asy
   );
   assert.equal(r.status, "not_found");
   assert.ok(!r.answer.includes("$999"));
-  assert.equal(r.debug?.guardrail, "answered-without-citation");
+  assert.match(r.debug?.guardrail ?? "", /^answered-without-citation/);
   assert.ok(r.sources.some((s) => s.url === CONTACT_PAGE));
 });
 

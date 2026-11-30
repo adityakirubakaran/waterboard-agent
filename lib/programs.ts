@@ -74,7 +74,9 @@ export const PROGRAMS: ProgramCard[] = [
     text:
       "Where to apply: FAAST, the Financial Assistance Application Submittal Tool (Submit Application on the Clean Water SRF page). " +
       "Applicants can follow an application with the Check Application Status tool on the same page; forms are under View Forms & Guidance. " +
-      "Contact: CleanWaterSRF@waterboards.ca.gov, voicemail (916) 327-9978.",
+      "A construction (or implementation) financing application has four packages, listed on the CWSRF Forms and Instructions page: the General Information Package, Technical Package, Environmental Package and Financial Security Package, plus the required Potential CWSRF Flags Worksheet; the Final Budget Approval Package is submitted after bid opening. " +
+      "Contact: CleanWaterSRF@waterboards.ca.gov, (916) 327-9978.",
+    checked: "November 30, 2026",
   },
   {
     id: "drinking-water-srf",
@@ -102,13 +104,31 @@ export const PROGRAMS: ProgramCard[] = [
     id: "water-rights",
     name: "Division of Water Rights and CalWATRS",
     url: `${WB}/waterrights/water_issues/programs/registrations/`,
-    match: [/\bwater rights?\b|\bdivert\w*|\bdiversion\b|\bcalwatrs\b|\bewrims\b|\bstock ?pond\b|\b(point of diversion|change petition)\b/i],
-    paths: ["/waterrights/"],
+    match: [/\bwater rights?\b|\bdivert\w*|\bdiversion\b|\bcalwatrs\b|\bewrims\b|\bstock ?pond\b|\b(point of diversion|change petition)\b|\bwater use reports?\b/i],
+    paths: ["/waterrights/", "/upward/calwatrs/"],
     text:
       "Water right applications, petitions and annual water use reports are filed online in CalWATRS (calwatrs.waterboards.ca.gov). Small domestic and livestock stockpond uses can be registered through the Registrations program. " +
+      "Annual water use reports: the 2026 Annual Water Use Reports are available in CalWATRS now, and the deadline to submit them is January 31, 2027 (CalWATRS page); no PIN is needed to file annual reports. " +
       "Water right records and documents can be looked up with the Search Records & Documents feature in CalWATRS. For a pending application, contact the assigned lead staff listed in the Milestone Summary Report in CalWATRS. " +
       "Contact: Division of Water Rights, dwr@waterboards.ca.gov, (916) 341-5300. CalWATRS login or PIN help: CalWATRS-Help@waterboards.ca.gov, (916) 341-5333.",
-    checked: "November 29, 2026",
+    checked: "November 30, 2026",
+  },
+  {
+    id: "water-right-petitions",
+    name: "Water Rights Petitions Program (changing a permit or license)",
+    url: `${WB}/waterrights/water_issues/programs/petitions/`,
+    match: [
+      /\b(change|move|modify|raise|increase|add|transfer)\b.*\b(point of diversion|place of use|purpose of use|season|amount|quantity|how much|license|permit)\b/i,
+      /\b(change|transfer) petition\b|\bpetition (for|to) change\b/i,
+    ],
+    unless: /\bregistration\b|\bstorm ?water\b|\bnpdes\b|\bwastewater\b|\boperator\b|\bwdr\b/i,
+    paths: ["/waterrights/water_issues/programs/petitions/"],
+    text:
+      "A petition is needed to change a water right permit, license or pending application (a registration is changed through the Registrations Program instead). Petitions are filed online in CalWATRS (CalWATRS petition filing instructions on the Petitions page). " +
+      "What a petition can change: place and purpose of use, due diligence deadlines, point of diversion, public trust terms, CEQA mitigation measures and other conditions. " +
+      "What cannot be changed: the source, the quantity of diversion or use, the season of diversion, and the priority date. " +
+      "Contact: Division of Water Rights, (916) 341-5300.",
+    checked: "November 30, 2026",
   },
   {
     id: "water-right-time-extensions",
@@ -245,6 +265,21 @@ export const PROGRAMS: ProgramCard[] = [
     text:
       "Operators certified in another state, U.S. territory or tribal land apply for an Examination Waiver (formerly known as reciprocity); the program has no formal reciprocity agreements with other states. They submit a certification application and fee and an exam waiver application and fee. " +
       "Contact: Wastewater Operator Certification Program, wwopcertprogram@waterboards.ca.gov, (916) 341-5819.",
+    checked: "November 30, 2026",
+  },
+  {
+    // verified on the October 20, 2026 agenda's "Important Information" page (November 30, 2026)
+    id: "board-meeting-comments",
+    name: "Written comments for State Water Board meetings",
+    url: `${WB}/board_info/calendar/`,
+    match: [
+      /\bcomments?\b.*\b(board|meeting|agenda|hearing)\b|\b(agenda|board meeting|meeting agenda)\b.*\bcomments?\b/i,
+    ],
+    unless: /\bregional\b|\bregion\s?[1-9]\b|\bwater right|\bpermit application/i,
+    paths: ["/board_info/agendas/", "/board_info/calendar/"],
+    text:
+      "Written comments on a State Water Board meeting item are emailed to the Clerk to the Board at commentletters@waterboards.ca.gov, with the meeting date and item in the subject line. " +
+      "The deadline is set in each meeting's agenda (linked from the Board Meeting Calendar), on its Important Information page: unless an item says otherwise, comments must be received by 12:00 noon on the date that agenda gives, and are not accepted after it (for the October 20, 2026 meeting, noon on October 15, 2026).",
     checked: "November 30, 2026",
   },
   {

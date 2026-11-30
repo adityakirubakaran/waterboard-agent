@@ -59,6 +59,9 @@ test("facts the permit prints: the order it replaced, its WDID and its permitted
   assert.equal(findWdid("Table F - 1 . Facility Information WDID 3 400107001 Discharger City of San Luis Obispo"), "3 400107001");
   assert.deepEqual(findWdidsTyped("our WDID is 3 400107001"), ["3 400107001"]);
   assert.equal(findFlowMgd(["lbs/day = pollutant concentration (mg/L) * permitted flow ( 5. 4 MGD) * conversion factor (8.34)"])?.mgd, 5.4);
+  // the discharge prohibition, in the first 40 pages (the part of the PDF that is in the index)
+  assert.equal(findFlowMgd(["3.7. The average dry weather daily discharge flow shall not exceed 5.4 million gallons\nper day (MGD)."])?.mgd, 5.4);
+  assert.equal(findFlowMgd(["Discharge of average dry weather flows in excess of 2.5 MGD is prohibited."])?.mgd, 2.5);
   assert.deepEqual(findInvoiceNumbers("Invoice WD-0213791 for NPDES CA0049224"), ["WD0213791"]);
 });
 
@@ -333,3 +336,30 @@ test("the invoice search and CIWQS reports become links", () => {
 
 // keep the type import used
 export type _Row = InvoiceRow;
+
+test("an answer that cannot find something always says who to ask", async () => {
+  const model: ModelCall = async () => ({
+    text: JSON.stringify({ status: "not_found", answer: "I cannot see loan balances. Please contact the Clean Water State Revolving Fund program directly.", citations: [] }),
+  });
+  const r = await answerQuestion([{ role: "user", content: "Our city has a Clean Water SRF loan. How much do we still owe on it?" }], {
+    corpus,
+    model,
+    rewrite: false,
+    vectorSearch: false,
+  });
+  assert.match(r.answer, /Contact: CleanWaterSRF@waterboards\.ca\.gov, \(916\) 327-9978\./);
+  assert.ok(r.sources.some((s) => /grants_loans\/srf/.test(s.url)), "the program page is linked");
+  // a reply that already names a contact is left alone
+  const named: ModelCall = async () => ({ text: JSON.stringify({ status: "not_found", answer: "Ask CleanWaterSRF@waterboards.ca.gov.", citations: [] }) });
+  const r2 = await answerQuestion([{ role: "user", content: "Our city has a Clean Water SRF loan. How much do we still owe on it?" }], { corpus, model: named, rewrite: false, vectorSearch: false });
+  assert.equal(r2.answer, "Ask CleanWaterSRF@waterboards.ca.gov.");
+});
+
+test("written comments for a Board meeting: the address and that each agenda sets the deadline", () => {
+  const cards = matchPrograms(["How do I send the State Water Board a written comment about something on its meeting agenda?"], []);
+  const c = cards.find((p) => p.id === "board-meeting-comments");
+  assert.ok(c, cards.map((p) => p.id).join(","));
+  assert.match(c!.text, /commentletters@waterboards\.ca\.gov/);
+  assert.match(c!.text, /deadline is set in each meeting's agenda/);
+  assert.ok(!matchPrograms(["How do I comment on a Region 2 board meeting item?"], []).some((p) => p.id === "board-meeting-comments"), "regional boards set their own");
+});

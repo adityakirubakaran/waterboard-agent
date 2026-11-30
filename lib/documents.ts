@@ -168,6 +168,10 @@ export function findFlowMgd(texts: string[]): { mgd: number; quote: string } | u
     /permitted (?:effluent )?flow(?: of| is)?\s*(\d+(?:\s?\.\s?\d+)?)\s*(?:MGD|million gallons per day)/i,
     /design (?:flow )?capacity of (?:the )?(?:Facility|plant|treatment plant) is\s*(\d+(?:\s?\.\s?\d+)?)\s*MGD/i,
     /(?:average dry weather|design) flow (?:of|is)\s*(\d+(?:\s?\.\s?\d+)?)\s*(?:MGD|million gallons per day)/i,
+    // the discharge prohibition, which is in the indexed first 40 pages: "The average dry weather daily
+    // discharge flow shall not exceed 5.4 million gallons per day (MGD)."
+    /(?:average dry weather|permitted|design)[\w\s]{0,30}flow[\w\s]{0,20}shall not exceed\s*(\d+(?:\s?\.\s?\d+)?)\s*(?:MGD|million\s+gallons\s+per\s+day)/i,
+    /(?:average dry weather|permitted)[\w\s]{0,30}flows? (?:in excess of|greater than|exceeding)\s*(\d+(?:\s?\.\s?\d+)?)\s*(?:MGD|million\s+gallons\s+per\s+day)/i,
   ];
   for (const re of patterns)
     for (const t of texts) {

@@ -116,7 +116,7 @@ export function feeMethodHit(): Hit {
 /** What the permit's own text says about the surcharges. */
 export function surchargesFromText(texts: string[], typed: string): Pick<NpdesFeeInputs, "pretreatment" | "recycledWater"> {
   const all = `${texts.join("\n")}\n${typed}`;
-  const pretreatment = /approved (?:POTW )?pretreatment program/i.test(all) || /\bpretreatment\b/i.test(typed);
+  const pretreatment = /approved\s+(?:POTW\s+)?pretreatment\s+program/i.test(all) || /\bpretreatment\b/i.test(typed);
   // only a plain statement that the facility produces recycled water; otherwise it is listed as "may apply"
   const recycled = /recycled water production|produc(?:es|ed|ing)\s+(?:\w+\s+){0,3}recycled water/i.test(all);
   const potable = /potable reuse|potable recycled/i.test(all) && !/non-?potable/i.test(all);
