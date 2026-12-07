@@ -33,6 +33,7 @@ export interface Chunk {
   heading?: string; // nearest heading above the passage (HTML)
   text: string;
   date?: string; // date printed on the page or file (full-site index only; the snapshot keeps it per source)
+  version?: string; // set at answer time: draft, older year or newest version of a yearly document (lib/versions.ts)
 }
 
 export interface CorpusMeta {

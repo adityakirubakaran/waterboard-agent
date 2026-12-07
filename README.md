@@ -148,6 +148,35 @@ After the live test runs of November 30 (`lib/programs.ts`, each checked on the 
 | Visible disclaimer | Banner at the top of the page and a fixed line in the chat box. |
 | Question log | `lib/questionLog.ts`; the notice is shown in the chat box and on the page. |
 
+### Interview feedback (December 7, 2026)
+
+A drinking water policy researcher who has worked with the Water Boards for more than ten years:
+
+- **Versions of the same document** (`lib/versions.ts`): she most often lands on a draft or an old year of a yearly
+  document, such as the Intended Use Plan, with nothing saying so. Passages from files that are the same document in
+  different years or drafts (the name matches once the year and draft or final markers are taken out:
+  `draft-2026-27-cwsrf-iup.pdf`, `cwsrf-iup-sfy2025-26-final.pdf`) now carry a `VERSION:` line (newest, older year,
+  draft), and the newest adopted version comes first unless the question names a year. The prompt says to name the
+  year, say "draft" when pointing to one, and never call a draft or an older year current. Two cards give the adopted
+  2026-27 Drinking Water and Clean Water SRF plans, the drafts they replaced and where earlier years are listed (the
+  DWSRF IUP page stops at 2024-25; the adopted and draft 2026-27 DWSRF plans share a file name in different folders).
+- **Open comment periods** (`lib/comments.ts`): notices are scattered, so it is hard to tell what is open now. A
+  comment-period question reads the Documents for Public Comment page live, keeps the rows whose deadline has not
+  passed, and links each one's notice; with none open it says so with today's date, and lists closed periods on the
+  same subject. (The index's old copy of the page made the live agent say nothing was open on December 7, while the
+  Utility Wildfire General Order is open until 01/15/2027.) Regional boards post their own; workshops are on the
+  Board Meeting Calendar.
+- **Who handles what** (`lib/contacts.ts`): it is hard to find the right division and email. "Who do I contact" and
+  "which office handles" questions get the Contact Us page's map of tasks to offices (email, phone, page), with the
+  regional board directory and the ombudspersons when no task fits.
+- **Pointing to documents over summaries**: she preferred links and document citations, which the agent already does
+  (see November 24); she agreed a summary suits someone new to the Board, which the agent gives when asked.
+- **Past submissions in the portals** (last year's report while filing this year's, deadline tracking): needs the
+  visitor's login to CIWQS, SMARTS or CalWATRS, so it is outside a public-site prototype; noted as future work.
+- Answers now print links that their excerpts print (a card's document link, a notice from the live comment page);
+  any other address the model writes is still removed. The water rights fee card gives the FY 2026-27 schedule (the
+  index still held the 2025-26 summary at the same address).
+
 ## Full-site search (whole waterboards.ca.gov)
 
 The chat can also search a crawl of the whole site, kept in an Upstash Vector index. When the index is set up, every

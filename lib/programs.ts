@@ -181,7 +181,10 @@ export const PROGRAMS: ProgramCard[] = [
     searchPaths: ["/resources/fees/water_rights", "/resources/fees/stakeholder/docs/fee-schedule-summary"],
     text:
       "Annual Water Rights Fee invoices are mailed by the California Department of Tax and Fee Administration (CDTFA). " +
+      "The current Water Rights Fee Schedule Summary is for fiscal year 2026-2027 (same address as earlier years' summaries: https://www.waterboards.ca.gov/resources/fees/stakeholder/docs/fee-schedule-summary.pdf): " +
+      "permit and license annual fee $350 plus $0.1248 per acre-foot over 10 acre-feet; pending application annual fee $750 plus $0.1248 per acre-foot over 10 acre-feet. " +
       "Contact for fee questions: WaterRightsFees@waterboards.ca.gov, (916) 341-5300.",
+    checked: "December 7, 2026",
   },
   {
     id: "water-quality-fees",
@@ -281,6 +284,59 @@ export const PROGRAMS: ProgramCard[] = [
       "Written comments on a State Water Board meeting item are emailed to the Clerk to the Board at commentletters@waterboards.ca.gov, with the meeting date and item in the subject line. " +
       "The deadline is set in each meeting's agenda (linked from the Board Meeting Calendar), on its Important Information page: unless an item says otherwise, comments must be received by 12:00 noon on the date that agenda gives, and are not accepted after it (for the October 20, 2026 meeting, noon on October 15, 2026).",
     checked: "November 30, 2026",
+  },
+  {
+    // checked on the DWSRF page and the DWSRF Intended Use Plan (IUP) page, December 7, 2026
+    id: "dwsrf-iup",
+    name: "Drinking Water State Revolving Fund Intended Use Plans",
+    url: `${WB}/drinking_water/services/funding/SRF.html`,
+    match: [
+      /\b(iups?|intended use plans?)\b.*\b(drinking|dwsrf|safe drinking)\b|\b(drinking|dwsrf)\b.*\b(iups?|intended use plans?)\b/i,
+      /^(?!.*\b(clean water|cwsrf|wastewater|sewer)\b).*\b(iups?|intended use plans?)\b/i,
+    ],
+    paths: ["/drinking_water/services/funding/"],
+    text:
+      "The State Water Board adopts a Drinking Water State Revolving Fund Intended Use Plan (IUP) for each state fiscal year: a draft is posted for public comment first, then the adopted plan. " +
+      "Current: the adopted 2026-27 DWSRF IUP, posted 8/18/2026 under Latest Updates on the DWSRF page: https://www.waterboards.ca.gov/drinking_water/services/funding/documents/2026/2026-27-dwsrf-iup.pdf. " +
+      "The draft 2026-27 IUP posted 6/23/2026 has the same file name in another folder (https://www.waterboards.ca.gov/drinking_water/services/funding/documents/srf/2026/2026-27-dwsrf-iup.pdf) and was replaced by the adopted plan. " +
+      "The 2025-26 plan: https://www.waterboards.ca.gov/drinking_water/services/funding/documents/2026/2025-26-dwsrf-iup.pdf. " +
+      "Earlier plans, 2013-14 through 2024-25, are on the DWSRF Intended Use Plan (IUP) page: https://www.waterboards.ca.gov/drinking_water/services/funding/DWSRFIUP.html (it does not list 2025-26 or 2026-27). " +
+      "Contact: DrinkingWaterSRF@waterboards.ca.gov, (916) 327-9978.",
+    checked: "December 7, 2026",
+  },
+  {
+    // checked on the CWSRF page, December 7, 2026
+    id: "cwsrf-iup",
+    name: "Clean Water State Revolving Fund Intended Use Plans",
+    url: `${WB}/water_issues/programs/grants_loans/srf/`,
+    match: [
+      /\b(iups?|intended use plans?)\b.*\b(clean water|cwsrf|wastewater|sewer)\b|\b(clean water|cwsrf|wastewater|sewer)\b.*\b(iups?|intended use plans?)\b/i,
+      /^(?!.*\b(drinking|dwsrf)\b).*\b(iups?|intended use plans?)\b/i,
+    ],
+    paths: ["/water_issues/programs/grants_loans/srf/"],
+    text:
+      "The State Water Board adopts a Clean Water State Revolving Fund Intended Use Plan (IUP) for each state fiscal year, after a draft for public comment. " +
+      "Current: the adopted 2026-27 CWSRF IUP, posted 07/07/2026 under Latest Updates on the CWSRF page: https://www.waterboards.ca.gov/water_issues/programs/grants_loans/srf/docs/2026/cwsrf-iup-sfy2026-27-final.pdf. " +
+      "The draft for public comment was posted 04/27/2026: https://www.waterboards.ca.gov/water_issues/programs/grants_loans/srf/docs/2026/draft-2026-27-cwsrf-iup.pdf. " +
+      "The 2025-26 plan, posted 08/13/2025: https://www.waterboards.ca.gov/water_issues/programs/grants_loans/srf/docs/2026/cwsrf-iup-sfy2025-26-final.pdf. " +
+      "Earlier plans are on the CWSRF Plans, Policies, Reports page: https://www.waterboards.ca.gov/water_issues/programs/grants_loans/srf/pubs.html. " +
+      "Contact: CleanWaterSRF@waterboards.ca.gov, (916) 327-9978.",
+    checked: "December 7, 2026",
+  },
+  {
+    // checked on the Documents for Public Comment page and the Press Room / Public Notices page, December 7, 2026
+    id: "public-comment-periods",
+    name: "Documents for Public Comment",
+    url: `${WB}/public_notices/comments/`,
+    match: [
+      /\bcomment(?:s|ing)?\s+(?:period|deadline|opportunit)\w*|\bopen (?:for|to) (?:public )?comment|\bpublic (?:comment|input|review) (?:period|opportunit)|\bworkshops?\b.*\b(open|upcoming|current|coming)\b|\bweigh in\b/i,
+    ],
+    paths: ["/public_notices/comments/"],
+    text:
+      "The State Water Board lists each comment period it opens on its Documents for Public Comment page, by deadline: the topic, its notice and program page, and the deadline to receive comments (usually noon). Comments are addressed to the Clerk to the Board unless the notice names another address. " +
+      "Board workshops and hearings are on the Board Meeting Calendar (https://www.waterboards.ca.gov/board_info/calendar/). Each of the nine regional water boards posts its own comment periods on its own site. " +
+      "Contact for Board meeting information and public comment instructions: Clerk to the Board, Board.Clerk@waterboards.ca.gov, (916) 341-5600 (Contact Us page).",
+    checked: "December 7, 2026",
   },
   {
     id: "lahontan",

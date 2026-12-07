@@ -3,6 +3,9 @@ import { corpusAvailable, loadCorpus, normalize, rankWithin, retrieve, type Corp
 import { upstashDocFetch, upstashSearch, vectorConfigured, type DocFetch, type VectorSearch } from "./vectorStore";
 import { orderFiles } from "./orderFiles";
 import { tableRowsOnTopic } from "./tables";
+import { labelVersions } from "./versions";
+import { COMMENT_QUESTION, commentHits, lookupComments } from "./comments";
+import { CONTACT_QUESTION, contactHit } from "./contacts";
 import { officialTermsQuery } from "./queryTerms";
 import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinking, withTimeout } from "./gemini";
 import { CONTACT_PAGE, REGIONAL_MAP, RESPONSE_SCHEMA, REWRITE_INSTRUCTION, systemInstruction } from "./prompt";
@@ -199,7 +202,8 @@ export function formatExcerpts(corpus: Corpus | undefined, hits: Hit[]): string 
       const y = years[i];
       const older = y !== undefined && newest - y >= 2 ? `\nOLDER DOCUMENT (${y}): newer excerpts in this set win for contacts, addresses, ways to submit and deadlines.` : "";
       const heading = c.heading ? `\nSection: ${c.heading}` : "";
-      return `[E${i + 1}] ${c.title} (${where}${dated})\nLink: ${c.url}${heading}${older}\n${c.text}`;
+      const version = c.version ? `\nVERSION: ${c.version}` : "";
+      return `[E${i + 1}] ${c.title} (${where}${dated})\nLink: ${c.url}${heading}${version}${older}\n${c.text}`;
     })
     .join("\n\n---\n\n");
 }
@@ -248,6 +252,11 @@ export interface Timings {
   docRead?: number;
   /** Spreadsheet rows moved down because the question is not about that table, or an older copy of it. */
   tableRowsDropped?: number;
+  /** Passages labelled as a draft, an older year or the newest version of a yearly document. */
+  versionLabels?: number;
+  /** Live read of the Documents for Public Comment page, and how many comment periods were open. */
+  commentsMs?: number;
+  commentsOpen?: number;
   /** The live invoice lookup. */
   invoiceMs?: number;
   /** The search inside the matched programs' own pages, and how many of its passages were added. */
@@ -269,6 +278,8 @@ export interface AnswerOptions {
   vectorSearch?: VectorSearch | false;
   /** Reading a whole file from the full-site index by id (a named permit, a fee schedule); same default. */
   docFetch?: DocFetch | false;
+  /** Live read of the Documents for Public Comment page for comment-period questions. Pass false to skip it. */
+  commentLookup?: typeof lookupComments | false;
   /** Program directory cards (where to apply, who to contact) alongside the search results; default true. */
   programCards?: boolean;
   /** Live lookup in the public fee invoice search; pass false to skip it (tests), or a stand-in. */
@@ -506,6 +517,10 @@ export async function searchAll(convo: ChatMessage[], opts: AnswerOptions & { co
     hits = [...docs.rows, ...hits.filter((h) => !keys.has(passageKey(h)))].slice(0, Math.max(k, docs.rows.length));
     timings.docRows = docs.rows.length;
   }
+  // drafts, older years and the newest version of yearly documents (Intended Use Plans, fee schedules)
+  const versions = labelVersions(hits, lastQ);
+  hits = versions.hits;
+  if (versions.labelled) timings.versionLabels = versions.labelled;
   out.docs = docs;
   out.hits = hits;
   if (stats.plainMs.length) timings.queryMs = stats.plainMs;
@@ -670,6 +685,11 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   const i0 = performance.now();
   const earlyLookup =
     lookup && (typedInvoice || typedWdid) ? lookup(typedInvoice ? { invoiceNo: typedInvoice } : { wdid: typedWdid }) : undefined;
+  // comment periods: read the live Documents for Public Comment page while we search
+  const recentTurns = userTurns.slice(-2).join("\n");
+  const commentLookup = opts.commentLookup === false ? undefined : (opts.commentLookup ?? lookupComments);
+  const c0 = performance.now();
+  const commentsP = commentLookup && COMMENT_QUESTION.test(recentTurns) ? commentLookup() : undefined;
 
   const { hits, queries, timings, docs, feeAsk } = await searchAll(convo, { ...opts, corpus });
 
@@ -700,6 +720,18 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   const invoiceRows = await (earlyLookup ?? lateLookup);
   if (earlyLookup || lateLookup) timings.invoiceMs = Math.round(performance.now() - i0);
   if (invoiceRows?.length) extras.push(invoiceHit(invoiceRows, typedInvoice ? `invoice ${typedInvoice}` : `WDID ${typedWdid ?? permitWdid}`, today));
+
+  if (commentsP) {
+    const items = await commentsP;
+    timings.commentsMs = Math.round(performance.now() - c0);
+    if (items.length) {
+      const ch = commentHits(items, question, today);
+      extras.unshift(...ch);
+      timings.commentsOpen = items.filter((i) => i.due >= today).length;
+    }
+  }
+  // "who do I contact / which office handles this": the Contact Us page's map of tasks to offices
+  if (CONTACT_QUESTION.test(question)) extras.push(contactHit(recentTurns));
 
   const excerpts = [...hits, ...extras, ...cards];
 
@@ -771,7 +803,9 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   }
 
   const allowed = new Set<string>([CONTACT_PAGE, REGIONAL_MAP]);
-  for (const u of [...(corpus?.meta.sources.map((s) => s.url) ?? []), ...excerpts.map((h) => h.chunk.url)]) {
+  // links the excerpts themselves print (a program card's document links, a notice listed on the live page)
+  const printed = excerpts.flatMap((h) => (h.chunk.text.match(/https?:\/\/[^\s)\]>"';,]+/g) ?? []).map((u) => u.replace(/[.,;:]+$/, "")));
+  for (const u of [...(corpus?.meta.sources.map((s) => s.url) ?? []), ...excerpts.map((h) => h.chunk.url), ...printed]) {
     allowed.add(u);
     allowed.add(u.replace(/\/$/, ""));
   }
