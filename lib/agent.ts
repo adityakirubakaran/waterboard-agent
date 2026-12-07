@@ -4,7 +4,7 @@ import { upstashDocFetch, upstashSearch, vectorConfigured, type DocFetch, type V
 import { orderFiles } from "./orderFiles";
 import { tableRowsOnTopic } from "./tables";
 import { labelVersions } from "./versions";
-import { COMMENT_QUESTION, commentHits, lookupComments } from "./comments";
+import { COMMENT_QUESTION, commentHits, lookupComments, openItems } from "./comments";
 import { CONTACT_QUESTION, contactHit } from "./contacts";
 import { officialTermsQuery } from "./queryTerms";
 import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinking, withTimeout } from "./gemini";
@@ -727,7 +727,7 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
     if (items.length) {
       const ch = commentHits(items, question, today);
       extras.unshift(...ch);
-      timings.commentsOpen = items.filter((i) => i.due >= today).length;
+      timings.commentsOpen = openItems(items, today).length;
     }
   }
   // "who do I contact / which office handles this": the Contact Us page's map of tasks to offices

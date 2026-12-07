@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { test } from "node:test";
 import { answerQuestion, searchAll, type ModelCall } from "../lib/agent";
-import { COMMENT_QUESTION, COMMENTS_URL, clearCommentCache, commentHits, lookupComments, openItems, parseComments } from "../lib/comments";
+import { COMMENT_QUESTION, COMMENTS_URL, clearCommentCache, commentHits, isoDay, lookupComments, openItems, parseComments } from "../lib/comments";
 import { CONTACT_QUESTION, contactHit, matchContacts } from "../lib/contacts";
 import { matchPrograms, PROGRAMS } from "../lib/programs";
 import type { Hit } from "../lib/retrieval";
@@ -68,6 +68,18 @@ test("the live page is fetched once and kept for half an hour", async () => {
   clearCommentCache();
 });
 
+test("the server's long date and yyyy-mm-dd give the same open periods", () => {
+  assert.equal(isoDay("Monday, December 7, 2026"), "2026-12-07");
+  assert.equal(isoDay("2026-12-07"), "2026-12-07");
+  assert.equal(isoDay("12/7/2026"), "2026-12-07");
+  const items = parseComments(PAGE);
+  assert.deepEqual(
+    openItems(items, "Monday, December 7, 2026").map((i) => i.topic),
+    openItems(items, TODAY).map((i) => i.topic),
+  );
+  assert.equal(openItems(items, "Monday, December 7, 2026")[0]?.topic, "Utility Wildfire General Order");
+});
+
 test("a comment-period question gets today's open periods, and their notices can be linked", async () => {
   let shown = "";
   const notice = `${WB}/board_info/calendar/docs/2027/jan/notice-utilityorderwksp.pdf`;
@@ -81,7 +93,8 @@ test("a comment-period question gets today's open periods, and their notices can
     model,
     rewrite: false,
     vectorSearch: false,
-    today: TODAY,
+    // the server's own format (todayPacific), not yyyy-mm-dd: compared as text it put every deadline in the past
+    today: "Monday, December 7, 2026",
     commentLookup: async () => parseComments(PAGE),
   });
   assert.match(shown, /OPEN COMMENT PERIODS \(read live from the State Water Board's Documents for Public Comment page on 2026-12-07/);

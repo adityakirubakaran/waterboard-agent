@@ -68,8 +68,28 @@ export function parseComments(html: string): CommentItem[] {
   return out;
 }
 
-/** Open on `today` (yyyy-mm-dd): the deadline has not passed. Soonest deadline first. */
-export const openItems = (items: CommentItem[], today: string) => items.filter((i) => i.due >= today).sort((a, b) => a.due.localeCompare(b.due));
+const MONTHS = "january february march april may june july august september october november december".split(" ");
+
+/**
+ * yyyy-mm-dd for a date the agent prints. The server's `today` is the long form ("Monday, December 7, 2026"),
+ * and deadlines are compared as yyyy-mm-dd, so a long date compared as text put every deadline in the past
+ * (live on 12/7/2026 the agent said nothing was open while one period ran to 01/15/2027).
+ */
+export function isoDay(today: string): string {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(today)) return today;
+  const m = today.match(/\b([A-Za-z]+)\s+(\d{1,2}),?\s+(\d{4})\b/);
+  const month = m ? MONTHS.indexOf(m[1].toLowerCase()) + 1 : 0;
+  if (m && month) return `${m[3]}-${String(month).padStart(2, "0")}-${m[2].padStart(2, "0")}`;
+  const us = today.match(DATE);
+  if (us) return `${us[3]}-${us[1].padStart(2, "0")}-${us[2].padStart(2, "0")}`;
+  throw new Error(`Unrecognized date: ${today}`);
+}
+
+/** Open on `today`: the deadline has not passed. Soonest deadline first. */
+export const openItems = (items: CommentItem[], today: string) => {
+  const day = isoDay(today);
+  return items.filter((i) => i.due >= day).sort((a, b) => a.due.localeCompare(b.due));
+};
 
 const STOP = new Set(
   (
@@ -82,9 +102,10 @@ const STOP = new Set(
 const words = (s: string) => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3 && !STOP.has(w));
 
 /** Closed items from the last two years whose topic shares a word with the question (newest first). */
-export function relatedItems(items: CommentItem[], question: string, today: string, max = 3): CommentItem[] {
+export function relatedItems(items: CommentItem[], question: string, todayIn: string, max = 3): CommentItem[] {
   const q = new Set(words(question));
   if (!q.size) return [];
+  const today = isoDay(todayIn);
   const since = `${Number(today.slice(0, 4)) - 2}${today.slice(4)}`;
   return items
     .filter((i) => i.due < today && i.due >= since && words(`${i.topic} ${i.text}`).some((w) => q.has(w)))
@@ -98,7 +119,8 @@ const linkList = (i: CommentItem) => i.links.map((l) => `${l.label}: ${l.url}`).
  * Excerpts for the answer: one listing what is open (or that nothing is), read live, plus one per open item
  * linked to its notice, so the answer can point to each notice directly.
  */
-export function commentHits(items: CommentItem[], question: string, today: string): Hit[] {
+export function commentHits(items: CommentItem[], question: string, todayIn: string): Hit[] {
+  const today = isoDay(todayIn);
   const open = openItems(items, today);
   const related = relatedItems(items, question, today);
   const lines = [
