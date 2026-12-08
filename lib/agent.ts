@@ -6,6 +6,7 @@ import { tableRowsOnTopic } from "./tables";
 import { labelVersions } from "./versions";
 import { COMMENT_QUESTION, commentHits, lookupComments, openItems } from "./comments";
 import { CONTACT_QUESTION, contactHit } from "./contacts";
+import { lookupMeetings, MEETING_QUESTION, meetingHits } from "./meetings";
 import { officialTermsQuery } from "./queryTerms";
 import { CHAT_MODEL, REWRITE_MODEL, embedTexts, errorStatus, gemini, withThinking, withTimeout } from "./gemini";
 import { CONTACT_PAGE, REGIONAL_MAP, RESPONSE_SCHEMA, REWRITE_INSTRUCTION, systemInstruction } from "./prompt";
@@ -257,6 +258,9 @@ export interface Timings {
   /** Live read of the Documents for Public Comment page, and how many comment periods were open. */
   commentsMs?: number;
   commentsOpen?: number;
+  /** Live read of the Board Meeting Calendar (and the SGMA meetings page for groundwater questions). */
+  meetingsMs?: number;
+  meetingCalendars?: string[];
   /** The live invoice lookup. */
   invoiceMs?: number;
   /** The search inside the matched programs' own pages, and how many of its passages were added. */
@@ -280,6 +284,8 @@ export interface AnswerOptions {
   docFetch?: DocFetch | false;
   /** Live read of the Documents for Public Comment page for comment-period questions. Pass false to skip it. */
   commentLookup?: typeof lookupComments | false;
+  /** Live read of the meeting calendars for questions about meetings, hearings, workshops or office hours. Pass false to skip it. */
+  meetingLookup?: typeof lookupMeetings | false;
   /** Program directory cards (where to apply, who to contact) alongside the search results; default true. */
   programCards?: boolean;
   /** Live lookup in the public fee invoice search; pass false to skip it (tests), or a stand-in. */
@@ -690,6 +696,9 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
   const commentLookup = opts.commentLookup === false ? undefined : (opts.commentLookup ?? lookupComments);
   const c0 = performance.now();
   const commentsP = commentLookup && COMMENT_QUESTION.test(recentTurns) ? commentLookup() : undefined;
+  // meetings, hearings, workshops, office hours: read the calendars live while we search
+  const meetingLookup = opts.meetingLookup === false ? undefined : (opts.meetingLookup ?? lookupMeetings);
+  const meetingsP = meetingLookup && MEETING_QUESTION.test(question) ? meetingLookup(recentTurns) : undefined;
 
   const { hits, queries, timings, docs, feeAsk } = await searchAll(convo, { ...opts, corpus });
 
@@ -729,6 +738,13 @@ export async function answerQuestion(messages: ChatMessage[], opts: AnswerOption
       extras.unshift(...ch);
       timings.commentsOpen = openItems(items, today).length;
     }
+  }
+  if (meetingsP) {
+    const r = await meetingsP;
+    timings.meetingsMs = Math.round(performance.now() - c0);
+    timings.meetingCalendars = r.read.map((c) => c.id);
+    // the previous turn supplies the subject when this one has none ("when is the next one?")
+    if (r.read.length) extras.unshift(...meetingHits(r, question, today, userTurns.slice(-2, -1).join(" ")));
   }
   // "who do I contact / which office handles this": the Contact Us page's map of tasks to offices
   if (CONTACT_QUESTION.test(question)) extras.push(contactHit(recentTurns));

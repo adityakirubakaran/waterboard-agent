@@ -339,6 +339,20 @@ export const PROGRAMS: ProgramCard[] = [
     checked: "December 7, 2026",
   },
   {
+    // from the December 7 interview with a groundwater user: which GSA covers a farm, and SGMA meetings
+    id: "sgma",
+    name: "Sustainable Groundwater Management Act (SGMA)",
+    url: `${WB}/sgma/`,
+    match: [/\bsgma\b|\bgsas?\b|\bgsps?\b|groundwater sustainability (?:agenc|plan)|\bgears\b|groundwater extraction report|\bsub-?basins?\b/i],
+    paths: ["/sgma/", "/water_issues/programs/gmp/"],
+    text:
+      "The State Water Board's SGMA pages cover State intervention, the groundwater basins subject to it (Groundwater Basins page: https://www.waterboards.ca.gov/sgma/groundwater_basins/), groundwater extraction reporting and fees, and public meetings. " +
+      "To find which basin and groundwater sustainability agency (GSA) covers a location such as a farm, the Groundwater Basins page points to the Department of Water Resources GSA Map Viewer (https://sgma.water.ca.gov/webgis/index.jsp?appid=gasmaster&rz=true): click a location on the map or enter an address, then click the pin to see the basin and GSA for that location, with a link to the GSA's contact information. " +
+      "SGMA meetings, office hours and Board items are listed on the SGMA Public Meetings page (https://www.waterboards.ca.gov/sgma/public_meetings.html). Groundwater extraction reports are filed in GEARS, the Groundwater Extraction Annual Reporting System. " +
+      "Contact: Office of Sustainable Groundwater Management, SGMA@waterboards.ca.gov, 916-322-6508 (SGMA page).",
+    checked: "December 7, 2026",
+  },
+  {
     id: "lahontan",
     name: "Lahontan Regional Water Board (Region 6)",
     url: `${WB}/lahontan/about_us/contact_us.html`,

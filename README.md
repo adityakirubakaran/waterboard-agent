@@ -173,6 +173,27 @@ A drinking water policy researcher who has worked with the Water Boards for more
   (see November 24); she agreed a summary suits someone new to the Board, which the agent gives when asked.
 - **Past submissions in the portals** (last year's report while filing this year's, deadline tracking): needs the
   visitor's login to CIWQS, SMARTS or CalWATRS, so it is outside a public-site prototype; noted as future work.
+
+A groundwater user (second interview that day), who tried SGMA questions on the live agent:
+
+- **Meetings in a given month, or the next one** (`lib/meetings.ts`): "Are there any SGMA meetings in December 2026?"
+  and "When is the next board meeting for SGMA?" got "could not find", and one answer gave a meeting already held,
+  while the SGMA Public Meetings page listed GEARS office hours on December 9 (Pixley, Allensworth) and December 10
+  (Lemoore). A question about meetings, hearings, workshops or office hours now reads the Board Meeting Calendar
+  live, plus the SGMA Public Meetings page when it mentions SGMA, groundwater, a GSA, GEARS or a probationary basin.
+  Each calendar becomes an excerpt with the items on the subject asked (or all items), those in a month the question
+  names, and the latest ones already held under a warning never to give them as upcoming; each listed item's notice
+  or flyer is its own excerpt so it can be cited. A calendar that cannot be read is left out rather than reported
+  empty. The year of an SGMA row comes from its "2026 Calendar" heading (its anchor ids are not reliable).
+- **Phrasing**: "next GEARS meeting" found the flyer while "SGMA meetings in December" did not. Acronyms now add the
+  site's spelled-out words to the search (SGMA, GSA, GSP, GEARS), meeting words add "public meetings calendar
+  notice", and the prompt says to read the question generously (acronyms, a misspelled program name, "office hours"
+  for "meeting") before answering "not found", and never to suggest a follow-up the excerpts already answer.
+- **Which GSA covers my farm**: the SGMA card (checked December 7) gives the Department of Water Resources GSA Map
+  Viewer that the Groundwater Basins page points to (enter an address or click the map, then the pin shows the basin,
+  the GSA and a link to its contacts), the SGMA Public Meetings page, and the SGMA contact.
+- **Context over a bare link**: she liked that answers explained the subbasin and its GSAs while pointing to the
+  pages ("How many GSAs are in the Kaweah Subbasin?" answered three, with the staff assessment); no change.
 - Answers now print links that their excerpts print (a card's document link, a notice from the live comment page);
   any other address the model writes is still removed. The water rights fee card gives the FY 2026-27 schedule (the
   index still held the 2025-26 summary at the same address).

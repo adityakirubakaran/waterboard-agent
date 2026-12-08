@@ -23,6 +23,12 @@ const TERMS: [RegExp, string][] = [
   [/\breciprocity\b/i, "examination waiver"],
   [/\binvoices?\b/i, "fee invoice information WDID"],
   [/\bviolations?\b.*\b(?:history|how many|count|since|from \d{4})\b|\bhow many violations\b/i, "CIWQS violation reports facility at-a-glance"],
+  // from the December 7 interview: groundwater users write the acronyms, the pages often spell them out
+  [/\bsgma\b/i, "Sustainable Groundwater Management Act"],
+  [/\bgsas?\b/i, "groundwater sustainability agency agencies"],
+  [/\bgsps?\b/i, "groundwater sustainability plan"],
+  [/\bgears\b/i, "Groundwater Extraction Annual Reporting System"],
+  [/\b(?:meetings?|hearings?|workshops?|office hours)\b/i, "public meetings calendar notice"],
   // testing a well or tap water is not an operator exam
   [/\bwells?\b.*\btest|\btest\w*\b.*\bwells?\b/i, "domestic well water testing program directory"],
   [/\b(?:certified|accredited|state[- ]approved)\s+(?:labs?|laborator(?:y|ies))\b|\blabs?\b.*\b(?:test|testing|sample)\b/i, "ELAP accredited laboratory"],
